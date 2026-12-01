@@ -1770,11 +1770,17 @@ export function YearSankey({
   links,
   format,
   height,
+  tones,
 }: {
   nodes: { name: string; role?: string }[];
   links: { source: number; target: number; value: number }[];
   format: (n: number) => string;
   height?: number;
+  /**
+   * A page's own colour for a role, over the shared one. The Overview draws
+   * the flow in its own palette; every other page keeps FLOW_TONE.
+   */
+  tones?: Partial<Record<string, string>>;
 }) {
   if (nodes.length === 0 || links.length === 0) return null;
 
@@ -1797,6 +1803,7 @@ export function YearSankey({
    */
   const colourOf = (index: number) => {
     const role = drawNodes[carries.get(index) ?? index]?.role;
+    if (role && tones?.[role]) return tones[role];
     if (role && FLOW_TONE[role]) return accent(FLOW_TONE[role]);
     if (depth[index] === 0) return accent("positive");
     return depth[index] < last ? accent("brand") : accent("negative");
@@ -1937,8 +1944,8 @@ export function YearSankey({
                   y={ty + 12}
                   textAnchor={anchor}
                   dominantBaseline="middle"
-                  fontSize={10}
-                  fill="var(--ink-faint)"
+                  fontSize={11}
+                  fill="var(--ink-dim)"
                 >
                   {format(payload.value)}
                 </text>

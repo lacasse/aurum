@@ -40,6 +40,26 @@
      that much room, and the pages did. */
   --nav-width: 13rem;
   --nav-width-collapsed: 4rem;
+  /*
+   * The logo's own four stops, gold through to violet. The Overview's hero
+   * draws net worth in them, so the one place the page raises its voice is in
+   * the colours of the mark.
+   */
+  --aurum-gold: #f6cb6e;
+  --aurum-rose: #e3aec4;
+  --aurum-violet: #a877e2;
+  --aurum-deep: #7c30e6;
+  /* The same gold and rose, deep enough to fill a bar on the cream card. */
+  --gold: #b8841f;
+  --rose-gold: #c46f95;
+  /*
+   * The hero band stays dark in both themes: the gradient only glows on
+   * night. Its own ink, so nothing inside it borrows the page's.
+   */
+  --hero: #16131c;
+  --hero-ink: #f7f1e3;
+  --hero-dim: #b3a9bd;
+  --hero-line: #2e2838;
   color-scheme: light;
 }
 
@@ -56,6 +76,10 @@
   --positive: #34d399;
   --negative: #fb7185;
   --info: #60a5fa;
+  --gold: #e8b95a;
+  --rose-gold: #e3aec4;
+  --hero: #131017;
+  --hero-line: #2a2433;
   color-scheme: dark;
 }
 
@@ -72,6 +96,16 @@
   --color-positive: var(--positive);
   --color-negative: var(--negative);
   --color-info: var(--info);
+  --color-gold: var(--gold);
+  --color-rose-gold: var(--rose-gold);
+  --color-hero: var(--hero);
+  --color-hero-ink: var(--hero-ink);
+  --color-hero-dim: var(--hero-dim);
+  --color-hero-line: var(--hero-line);
+  --color-aurum-gold: var(--aurum-gold);
+  --color-aurum-rose: var(--aurum-rose);
+  --color-aurum-violet: var(--aurum-violet);
+  --color-aurum-deep: var(--aurum-deep);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -139,6 +173,20 @@ input[type="number"] {
 
 .animate-fade-up {
   animation: fade-up 0.35s ease both;
+}
+
+/* A chart wiped in from the left, the way a line is drawn. */
+@keyframes reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+.animate-reveal {
+  animation: reveal 1.6s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .recharts-surface:focus,
@@ -223,5 +271,9 @@ input[type="number"] {
   .nav-rail,
   .nav-rail .nav-brand svg {
     transition: none;
+  }
+  .animate-reveal,
+  .animate-fade-up {
+    animation: none;
   }
 }

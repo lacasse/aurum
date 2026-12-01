@@ -517,11 +517,17 @@ export function Shell({
   title,
   subtitle,
   action,
+  hero,
   children,
 }: {
   title: string;
   subtitle?: React.ReactNode;
   action?: React.ReactNode;
+  /**
+   * Drawn edge to edge between the header and the page, outside the column
+   * the content keeps to. The Overview's net worth band is the one use.
+   */
+  hero?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -552,28 +558,49 @@ export function Shell({
           */}
         <DemoBanner />
         <UpdateBanner />
-        <header className="border-b border-line bg-background">
-          <div className="flex items-center gap-3 px-4 py-4 sm:px-6 lg:px-8">
+        {hero ? (
+          /*
+           * A page with a hero has no header: the band is the top of the page.
+           * The title stays for screen readers, and the menu button for phones,
+           * laid over the band.
+           */
+          <div className="relative">
+            <h1 className="sr-only">{title}</h1>
             <Button
               variant="ghost"
               size="icon"
-              className="lg:hidden"
+              className="absolute left-4 top-4 z-20 text-hero-dim hover:bg-hero-ink/10 hover:text-hero-ink sm:left-6 lg:hidden"
               aria-label="Open menu"
               onClick={() => setMobileOpen(true)}
             >
               <Menu size={18} />
             </Button>
-            <div className="min-w-0 flex-1">
-              <h1 className="truncate text-lg font-semibold tracking-tight">
-                {title}
-              </h1>
-              {subtitle ? (
-                <p className="truncate text-xs text-ink-faint">{subtitle}</p>
-              ) : null}
-            </div>
-            {action}
+            {hero}
           </div>
-        </header>
+        ) : (
+          <header className="border-b border-line bg-background">
+            <div className="flex items-center gap-3 px-4 py-4 sm:px-6 lg:px-8">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="lg:hidden"
+                aria-label="Open menu"
+                onClick={() => setMobileOpen(true)}
+              >
+                <Menu size={18} />
+              </Button>
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-lg font-semibold tracking-tight">
+                  {title}
+                </h1>
+                {subtitle ? (
+                  <p className="truncate text-xs text-ink-faint">{subtitle}</p>
+                ) : null}
+              </div>
+              {action}
+            </div>
+          </header>
+        )}
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {children}
         </main>
