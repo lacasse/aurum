@@ -110,8 +110,11 @@ Three things are detected per file rather than asked for, because each one has a
 answer written down in the file:
 
 - **What the file is.** A card statement, a bank export with debit/credit columns, a trade
-  log, or a brokerage activity report — which is a cash statement, a trade log and a
-  corporate-action feed at once. Format detection is per file, so a mixed drop works.
+  log, a brokerage activity report — which is a cash statement, a trade log and a
+  corporate-action feed at once — or the bank account's own activity export, with a payee
+  and a status on each row. That last one is read by the same rules as the brokerage
+  report's chequing rows, lands in chequing, and leaves out anything the bank did not
+  complete. Format detection is per file, so a mixed drop works.
 - **Which sign means "out".** Some exports write spending negative, some positive, and
   some carry an explicit Debit/Credit column. The parser reads every row first, decides
   the convention for the file as a whole, and only then assigns directions — an explicit
@@ -133,7 +136,17 @@ money only moved between your own accounts:
   for attention and not recorded.
 - **A credit card payment** is recorded once, from the card's statement, as a transfer
   from the everyday account onto that card. The bank's line for the same payment is left
-  out, so it is not also counted as spending.
+  out, so it is not also counted as spending — including when the card's statement was
+  saved in an earlier import.
+
+A row already in the record is found by its key — date, amount and payee — and, for the
+everyday account, by date, amount and direction alone, since two exports name the same
+e-transfer differently and a row renamed by hand no longer matches its import. The same
+movement in two files of one import is kept once: the second copy arrives unticked and
+says which file has the other.
+
+A category you correct, on spending or on a deposit, is remembered against the payee and
+used for that payee next time, on the import page and in the monthly checklist alike.
 
 US dollars stay US dollars. A dividend paid in US dollars is added to the account's
 US-dollar cash, and a US-dollar buy or sale takes from or adds to it; the cost base is still

@@ -31,8 +31,7 @@ import {
   countKeys,
   describeSigns,
   isUnnamedDebit,
-  nameFromHistory,
-  reconcileCardPayments,
+  reconcileImport,
   suggestCategory,
   txnKey,
 } from "@/lib/csv";
@@ -272,15 +271,11 @@ export function ImportFlow() {
      */
     const kinds = new Map([...files, ...routed].map((f) => [f.fileName, f.kind]));
     setCashRows((prev) =>
-      nameFromHistory(
-        reconcileCardPayments(
-          [...prev, ...routed.flatMap((r) => r.cash)],
-          transactions,
-          accounts,
-          (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
-        ),
+      reconcileImport(
+        [...prev, ...routed.flatMap((r) => r.cash)],
         transactions,
         accounts,
+        (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
       ),
     );
     setTradeRows((prev) => [...prev, ...routed.flatMap((r) => r.trades)]);
@@ -818,6 +813,8 @@ export function ImportFlow() {
                             <Badge className="ml-2 text-[0.5625rem]">paid a card</Badge>
                           ) : r.dup ? (
                             <Badge className="ml-2 text-[0.5625rem]">already have it</Badge>
+                          ) : r.alsoIn ? (
+                            <Badge className="ml-2 text-[0.5625rem]">also in {r.alsoIn}</Badge>
                           ) : null}
                         </td>
                         {r.type === "transfer" ? (

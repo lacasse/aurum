@@ -7,7 +7,14 @@ import {
   parseCsvRecords,
 } from "./csv";
 import { TradeRow, parseTradeCsv } from "./trades";
-import { CHEQUING_HINT, isActivityExport, parseActivitiesCsv } from "./activities";
+import {
+  CHEQUING_HINT,
+  cashActivityRecords,
+  isActivityExport,
+  isCashActivityExport,
+  parseActivitiesCsv,
+  parseActivityRecords,
+} from "./activities";
 import { isInvestmentAccount, type Account, type Registration } from "./types";
 import { CorporateAction } from "./corporate-actions";
 
@@ -126,6 +133,35 @@ export async function routeFile(
     };
   }
 
+  if (isCashActivityExport(fields)) {
+    const all = Papa.parse<Record<string, string>>(text, {
+      header: true,
+      skipEmptyLines: "greedy",
+      transformHeader: (h) => h.replace(/^\uFEFF/, "").trim(),
+    });
+    const { records, notCompleted } = cashActivityRecords(all.data);
+    const res = parseActivityRecords(
+      file.name,
+      records,
+      existingTxnKeys,
+      existingTradeKeys,
+      merchantRules,
+      userCategories,
+    );
+    return {
+      fileName: file.name,
+      kind: "activities",
+      cash: res.cash,
+      trades: res.trades,
+      actions: res.actions,
+      skipped: [
+        ...res.skipped,
+        { reason: "transactions the bank did not complete", count: notCompleted },
+      ].filter((s) => s.count > 0),
+      needsAttention: res.needsAttention,
+    };
+  }
+
   const format = detectFormat(fields);
   if (format) {
     const parsed = Papa.parse<Record<string, string>>(text, {
@@ -177,7 +213,7 @@ export async function routeFile(
 
   return blank(
     file.name,
-    "Unrecognised columns. This reads card statements, brokerage activity exports, and trade logs.",
+    "Unrecognised columns. This reads card statements, bank and brokerage activity exports, and trade logs.",
   );
 }
 

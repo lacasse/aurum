@@ -39,8 +39,7 @@ import {
   countKeys,
   describeSigns,
   isUnnamedDebit,
-  nameFromHistory,
-  reconcileCardPayments,
+  reconcileImport,
   txnKey,
 } from "@/lib/csv";
 import { CHEQUING_HINT } from "@/lib/activities";
@@ -398,15 +397,11 @@ function ImportStep({
       files: [...loaded.files, ...routed],
       // Across every file loaded so far: the bank's side of a card payment
       // usually arrives in a different export from the card's.
-      cash: nameFromHistory(
-        reconcileCardPayments(
-          [...loaded.cash, ...cash.kept],
-          transactions,
-          accounts,
-          (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
-        ),
+      cash: reconcileImport(
+        [...loaded.cash, ...cash.kept],
         transactions,
         accounts,
+        (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
       ),
       trades: [...loaded.trades, ...trades.kept],
       actions: [...loaded.actions, ...actions.kept],
@@ -798,7 +793,7 @@ function IncomeStep({
                     <td className="max-w-[170px] truncate px-2 py-1.5">
                       <span className="flex items-center gap-1.5">
                         <span className="truncate">{r.payee}</span>
-                        {r.dup ? <Badge>seen before</Badge> : null}
+                        {r.dup ? <Badge>seen before</Badge> : r.alsoIn ? <Badge>also in {r.alsoIn}</Badge> : null}
                       </span>
                     </td>
                     <td className="px-2 py-1.5">
@@ -1037,7 +1032,7 @@ function ExpensesStep({
                       ) : (
                         <span className="truncate">{r.payee}</span>
                       )}
-                      {r.dup ? <Badge>recorded earlier</Badge> : null}
+                      {r.dup ? <Badge>recorded earlier</Badge> : r.alsoIn ? <Badge>also in {r.alsoIn}</Badge> : null}
                     </span>
                   </td>
                   <td className="px-2 py-1.5">
@@ -1441,7 +1436,17 @@ function ReviewStep({
   const expenseRows = cash.filter((r) => r.type === "expense" && r.include);
   const paymentRows = cash.filter((r) => r.type === "transfer" && r.include);
   const expenseTotal = expenseRows.reduce((sum, r) => sum + r.amount, 0);
-  const rules = expenseRows.filter((r) => r.category !== r.suggestedCategory);
+  /*
+   * Deposits as well as spending. Only spending was remembered for a while,
+   * so a pre-authorized deposit filed by hand had to be filed again every
+   * month; the import page remembers both, and so does this.
+   */
+  const rules = cash.filter(
+    (r) =>
+      r.include &&
+      (r.type === "expense" || r.type === "income") &&
+      r.category !== r.suggestedCategory,
+  );
 
   const pensionValues = draft.pension?.estimate
     ? pensions.map((acc) => ({ acc, value: estimateValue(acc, byMonth), estimated: true }))
