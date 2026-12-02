@@ -8,8 +8,11 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   CHEQUING_HINT,
+  cashActivityRecords,
   isActivityExport,
+  isCashActivityExport,
   parseActivitiesCsv,
+  parseActivityRecords,
 } from "./activities";
 import { accountForHint } from "./import-router";
 import type { Account } from "./types";
@@ -422,5 +425,84 @@ describe("a currency conversion", () => {
       ],
     );
     assert.equal(res.skipped.length, 0, "no longer dropped");
+  });
+});
+
+describe("the bank account's own activity export", () => {
+  const row = (
+    type: string,
+    sub: string,
+    amount: number,
+    over: Record<string, string> = {},
+  ): Record<string, string> => ({
+    transaction_date: "2026-03-01",
+    account_type: "Chequing",
+    transaction_type: type,
+    transaction_sub_type: sub,
+    status: "Completed",
+    payee: "",
+    amount: amount.toFixed(2),
+    currency: "CAD",
+    ...over,
+  });
+  const parseCash = (...rows: Record<string, string>[]) => {
+    const { records, notCompleted } = cashActivityRecords(rows);
+    return {
+      notCompleted,
+      ...parseActivityRecords("cash.csv", records, new Set(), new Set(), {}, [
+        "Housing",
+        "Salary",
+        "Other",
+      ]),
+    };
+  };
+
+  test("is recognised by its columns, and is not the brokerage export", () => {
+    const fields = ["transaction_date", "transaction_type", "transaction_sub_type", "status", "payee", "amount"];
+    assert.equal(isCashActivityExport(fields), true);
+    assert.equal(isActivityExport(fields), false);
+    assert.equal(isCashActivityExport(HEADER.split(",")), false);
+  });
+
+  test("files every row against chequing, named by its payee", () => {
+    const res = parseCash(row("Withdrawal", "Aft", -40, { payee: "ACME POWER" }));
+    assert.equal(res.cash.length, 1);
+    assert.equal(res.cash[0].payee, "ACME POWER");
+    assert.equal(res.cash[0].type, "expense");
+    assert.equal(res.cash[0].accountHint, CHEQUING_HINT);
+  });
+
+  test("drops card payments and transfers to your own accounts", () => {
+    const res = parseCash(
+      row("Credit Card Payment", "", -500),
+      row("Internal Transfer", "Source", -250),
+    );
+    assert.equal(res.cash.length, 0);
+  });
+
+  test("leaves out a transaction the bank rejected", () => {
+    const res = parseCash(row("Withdrawal", "E Transfer", -45, { status: "Rejected", payee: "Pat" }));
+    assert.equal(res.cash.length, 0);
+    assert.equal(res.notCompleted, 1);
+  });
+
+  test("reads the same e-transfer out three months running as rent", () => {
+    const res = parseCash(
+      ...["2026-01-01", "2026-02-01", "2026-03-01"].map((d) =>
+        row("Withdrawal", "E Transfer", -900, { transaction_date: d, payee: "Landlord" }),
+      ),
+    );
+    assert.equal(res.cash.length, 3);
+    assert.ok(res.cash.every((c) => c.category === "Housing"));
+  });
+
+  test("money in is income: a payroll deposit, interest, a cashback", () => {
+    const res = parseCash(
+      row("Deposit", "Aft", 2000, { payee: "EMPLOYER" }),
+      row("Interest", "", 2),
+      row("Reimbursement", "Cashback", 7),
+    );
+    assert.deepEqual(res.cash.map((c) => c.type), ["income", "income", "income"]);
+    assert.deepEqual(res.cash.map((c) => c.payee), ["EMPLOYER", "Interest", "Cash back"]);
   });
 });

@@ -10,6 +10,7 @@ import {
   detectFormat,
   nameFromHistory,
   reconcileCardPayments,
+  reconcileEveryday,
   rowsFromRecords,
   suggestCategory,
   type ImportedRow,
@@ -589,6 +590,30 @@ describe("card payments", () => {
     assert.equal(out[0].include, true);
   });
 
+  test("the bank's line for a payment saved in an earlier import is not spending", () => {
+    const out = reconcileCardPayments(
+      [row({ id: "pad", type: "expense", payee: "CARD ISSUER", sourceFile: "bank.csv", accountHint: "chequing" })],
+      [{ type: "transfer", date: "2026-09-06", amount: 300, destinationAccountId: "card" }],
+      accounts,
+      everyday,
+    );
+    assert.equal(out[0].paysCard, true);
+    assert.equal(out[0].include, false);
+  });
+
+  test("one stored payment accounts for one bank line, not two", () => {
+    const out = reconcileCardPayments(
+      [
+        row({ id: "a", type: "expense", payee: "CARD ISSUER", sourceFile: "bank.csv", accountHint: "chequing" }),
+        row({ id: "b", type: "expense", payee: "Hardware Shop", sourceFile: "bank.csv", accountHint: "chequing" }),
+      ],
+      [{ type: "transfer", date: "2026-09-08", amount: 300, destinationAccountId: "card" }],
+      accounts,
+      everyday,
+    );
+    assert.deepEqual(out.map((r) => r.include), [false, true]);
+  });
+
   test("it is saved out of the everyday account and onto the card", () => {
     assert.deepEqual(cashRowSides(row({}), "card", "chq"), {
       sourceAccountId: "chq",
@@ -725,5 +750,77 @@ describe("a debit filed as a repayment", () => {
       [{ id: "chq", kind: "checking" }],
     );
     assert.equal(r.debtAccountId, "loan");
+  });
+});
+
+describe("everyday rows matched by date, amount and direction", () => {
+  const row = (over: Partial<ImportedRow>): ImportedRow => ({
+    id: "r", date: "2026-04-03", payee: "Some Payee", amount: 64, type: "expense",
+    sourceFile: "bank.csv", category: "Other", suggestedCategory: "Other",
+    confident: true, include: true, dup: false, explicitType: true,
+    accountHint: "chequing", ...over,
+  });
+  const accounts = [
+    { id: "chq", kind: "checking" as const },
+    { id: "card", kind: "credit" as const },
+  ];
+  const everyday = (r: ImportedRow) => r.accountHint === "chequing";
+  const stored = (over = {}) => ({
+    type: "expense" as const, date: "2026-04-03", amount: 64, sourceAccountId: "chq", ...over,
+  });
+
+  test("a row stored under another name is already had", () => {
+    const [r] = reconcileEveryday([row({ payee: "E-transfer to someone" })], [stored()], accounts, everyday);
+    assert.equal(r.dup, true);
+    assert.equal(r.include, false);
+  });
+
+  test("a different day, direction or account is not a match", () => {
+    const out = reconcileEveryday(
+      [row({ id: "a" }), row({ id: "b", type: "income" })],
+      [stored({ date: "2026-04-04" }), stored({ sourceAccountId: "card" }), stored({ granularity: "monthly" })],
+      accounts,
+      everyday,
+    );
+    assert.deepEqual(out.map((r) => r.include), [true, true]);
+  });
+
+  test("the same movement in two files of one import is kept once, and says where the other is", () => {
+    const out = reconcileEveryday(
+      [row({ id: "a", payee: "Name A" }), row({ id: "b", payee: "Name B", sourceFile: "other.csv" })],
+      [],
+      accounts,
+      everyday,
+    );
+    assert.equal(out[0].include, true);
+    assert.equal(out[1].include, false);
+    assert.equal(out[1].dup, false, "neither copy is recorded yet");
+    assert.equal(out[1].alsoIn, "bank.csv");
+  });
+
+  test("a stored row and a second file: one is had, the other is the twin", () => {
+    const out = reconcileEveryday(
+      [row({ id: "a" }), row({ id: "b", sourceFile: "other.csv", payee: "Other name" })],
+      [stored()],
+      accounts,
+      everyday,
+    );
+    assert.equal(out[0].dup, true);
+    assert.equal(out[1].alsoIn, "bank.csv");
+  });
+
+  test("two of the same in one file are both real", () => {
+    const out = reconcileEveryday([row({ id: "a" }), row({ id: "b" })], [], accounts, everyday);
+    assert.deepEqual(out.map((r) => r.include), [true, true]);
+  });
+
+  test("running it again changes nothing", () => {
+    const once = reconcileEveryday(
+      [row({ id: "a" }), row({ id: "b", sourceFile: "other.csv" }), row({ id: "c", amount: 9 })],
+      [stored({ amount: 9 })],
+      accounts,
+      everyday,
+    );
+    assert.deepEqual(reconcileEveryday(once, [stored({ amount: 9 })], accounts, everyday), once);
   });
 });

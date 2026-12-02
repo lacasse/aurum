@@ -263,6 +263,32 @@ export function snapshotGaps(
   return gaps;
 }
 
+/**
+ * Months the checklist was never run for, oldest first, ending before
+ * `through` — the month it is about to close.
+ *
+ * Opening the checklist used to close the month just finished and nothing
+ * else, so a month skipped stayed skipped: its rows were trimmed from every
+ * later import as "from before", and the badge counting it was the only sign.
+ * These are offered first, in order, so trades land in the order they
+ * happened.
+ *
+ * A month is missed when it has no portfolio record and nothing else either.
+ * One with transactions was closed, or imported by hand, and asking for it
+ * again would ask for what is already there. Its valuation may still be
+ * missing — that is the badge's to say, not a reason to reopen the month.
+ */
+export function monthsToClose(
+  recorded: Record<string, number>,
+  transactions: readonly Pick<Transaction, "date">[],
+  through: string,
+): string[] {
+  const active = new Set(transactions.map((t) => monthKeyOf(t.date)));
+  return snapshotGaps(recorded, through)
+    .filter((g) => g.kind === "missing" && g.month < through && !active.has(g.month))
+    .map((g) => g.month);
+}
+
 /** A month key moved `n` months, forwards or back. */
 function shiftMonth(key: string, n: number): string {
   const [y, m] = key.split("-").map(Number);

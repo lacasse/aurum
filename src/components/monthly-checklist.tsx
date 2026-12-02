@@ -39,8 +39,7 @@ import {
   countKeys,
   describeSigns,
   isUnnamedDebit,
-  nameFromHistory,
-  reconcileCardPayments,
+  reconcileImport,
   txnKey,
 } from "@/lib/csv";
 import { CHEQUING_HINT } from "@/lib/activities";
@@ -55,6 +54,7 @@ import { RoutedFile, accountForHint, labelFor, routeFile } from "@/lib/import-ro
 import {
   incomeBoxes,
   describeTrim,
+  monthsToClose,
   partitionByMonth,
   previousMonthIncome,
   type IncomeBox,
@@ -398,15 +398,11 @@ function ImportStep({
       files: [...loaded.files, ...routed],
       // Across every file loaded so far: the bank's side of a card payment
       // usually arrives in a different export from the card's.
-      cash: nameFromHistory(
-        reconcileCardPayments(
-          [...loaded.cash, ...cash.kept],
-          transactions,
-          accounts,
-          (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
-        ),
+      cash: reconcileImport(
+        [...loaded.cash, ...cash.kept],
         transactions,
         accounts,
+        (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
       ),
       trades: [...loaded.trades, ...trades.kept],
       actions: [...loaded.actions, ...actions.kept],
@@ -798,7 +794,7 @@ function IncomeStep({
                     <td className="max-w-[170px] truncate px-2 py-1.5">
                       <span className="flex items-center gap-1.5">
                         <span className="truncate">{r.payee}</span>
-                        {r.dup ? <Badge>seen before</Badge> : null}
+                        {r.dup ? <Badge>seen before</Badge> : r.alsoIn ? <Badge>also in {r.alsoIn}</Badge> : null}
                       </span>
                     </td>
                     <td className="px-2 py-1.5">
@@ -1037,7 +1033,7 @@ function ExpensesStep({
                       ) : (
                         <span className="truncate">{r.payee}</span>
                       )}
-                      {r.dup ? <Badge>recorded earlier</Badge> : null}
+                      {r.dup ? <Badge>recorded earlier</Badge> : r.alsoIn ? <Badge>also in {r.alsoIn}</Badge> : null}
                     </span>
                   </td>
                   <td className="px-2 py-1.5">
@@ -1441,7 +1437,17 @@ function ReviewStep({
   const expenseRows = cash.filter((r) => r.type === "expense" && r.include);
   const paymentRows = cash.filter((r) => r.type === "transfer" && r.include);
   const expenseTotal = expenseRows.reduce((sum, r) => sum + r.amount, 0);
-  const rules = expenseRows.filter((r) => r.category !== r.suggestedCategory);
+  /*
+   * Deposits as well as spending. Only spending was remembered for a while,
+   * so a pre-authorized deposit filed by hand had to be filed again every
+   * month; the import page remembers both, and so does this.
+   */
+  const rules = cash.filter(
+    (r) =>
+      r.include &&
+      (r.type === "expense" || r.type === "income") &&
+      r.category !== r.suggestedCategory,
+  );
 
   const pensionValues = draft.pension?.estimate
     ? pensions.map((acc) => ({ acc, value: estimateValue(acc, byMonth), estimated: true }))
@@ -1583,7 +1589,13 @@ function ReviewStep({
       count: pensionValues.length,
     });
   }
-  if (holdings.length > 0) {
+  /*
+   * Only the month just finished is valued. A snapshot records today's prices,
+   * and for a month closed late those are not what it was worth: written
+   * against it they would be a figure nobody can stand behind.
+   */
+  const valued = month === lastCompleteMonthKey();
+  if (holdings.length > 0 && valued) {
     planned.push({
       label: "Portfolio snapshot",
       detail: `${holdings.length} positions valued as ${labelMonth(month)} closed, taken after the trades above land`,
@@ -1854,7 +1866,7 @@ function ReviewStep({
        * past. Nobody edits a price they have no better source for than the app
        * itself, so it asks nothing and simply records what is held.
        */
-      const closing = useFinance.getState().holdings;
+      const closing = valued ? useFinance.getState().holdings : [];
       const unconverted = unconvertedPrices(closing);
       if (unconverted.length > 0) {
         throw new Error(
@@ -1915,6 +1927,12 @@ function ReviewStep({
             ))}
           </ul>
         )}
+        {!valued && holdings.length > 0 ? (
+          <p className="mt-2 text-[0.6875rem] leading-relaxed text-ink-faint">
+            No portfolio value is recorded for {labelMonth(month)}: today&apos;s prices
+            are not what it was worth then, so the month stays on the badge.
+          </p>
+        ) : null}
       </div>
 
       {error ? (
@@ -2329,7 +2347,99 @@ export function MonthlyChecklistModal({
    * whichever step was abandoned — and, now that the import feeds every step
    * after it, a stale file as well.
    */
-  return open ? <Checklist onClose={onClose} /> : null;
+  return open ? <MonthQueue onClose={onClose} /> : null;
+}
+
+/**
+ * Which months this sitting closes, and in what order.
+ *
+ * The checklist only ever closed the month just finished, so a month skipped
+ * stayed skipped. Months with nothing recorded are offered first, each one
+ * ticked; the person unticks the ones they have no statements for, and the
+ * rest are closed oldest first, then the month just finished.
+ */
+function MonthQueue({ onClose }: { onClose: () => void }) {
+  const transactions = useFinance((s) => s.transactions);
+  const history = useFinance((s) => s.snapshotHistory);
+  const through = lastCompleteMonthKey();
+  const missed = useMemo(
+    () =>
+      monthsToClose(
+        Object.fromEntries(Object.entries(history).map(([m, t]) => [m, Object.keys(t).length])),
+        transactions,
+        through,
+      ),
+    [history, transactions, through],
+  );
+  /*
+   * Fixed once chosen. Closing a month writes transactions to it, which takes
+   * it off the missed list — recomputing would move the queue under the
+   * person half way through it.
+   */
+  const [queue, setQueue] = useState<string[] | null>(null);
+  const [at, setAt] = useState(0);
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+
+  if (queue === null && missed.length > 0) {
+    const chosen = missed.filter((m) => !skipped.has(m));
+    return (
+      <Modal open onClose={onClose} title="Monthly checklist · months not closed" size="lg">
+        <p className="text-xs leading-relaxed text-ink-dim">
+          {missed.length === 1 ? "One month has" : `${missed.length} months have`} nothing
+          recorded. Each closed month needs that month&apos;s statements. Untick any you
+          will not fill in; the rest are closed oldest first, then {labelMonth(through)}.
+        </p>
+        <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto">
+          {missed.map((m) => (
+            <li key={m}>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={!skipped.has(m)}
+                  onChange={(e) =>
+                    setSkipped((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) next.delete(m);
+                      else next.add(m);
+                      return next;
+                    })
+                  }
+                  className="h-3.5 w-3.5 accent-[var(--brand-strong)]"
+                />
+                {labelMonth(m)}
+              </label>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-[0.6875rem] leading-relaxed text-ink-faint">
+          A month closed late has its income, spending and trades recorded, but no
+          portfolio value: today&apos;s prices are not what it was worth then, so it stays
+          on the badge.
+        </p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={() => setQueue([through])}>
+            Skip all · close {labelMonth(through)} only
+          </Button>
+          <Button onClick={() => setQueue([...chosen, through])}>
+            Close {chosen.length + 1} month{chosen.length === 0 ? "" : "s"}
+            <ArrowRight size={14} />
+          </Button>
+        </div>
+      </Modal>
+    );
+  }
+
+  const months = queue ?? [through];
+  const month = months[at];
+  return (
+    <Checklist
+      key={month}
+      month={month}
+      position={months.length > 1 ? { at: at + 1, of: months.length } : undefined}
+      onClose={onClose}
+      onDone={() => (at + 1 < months.length ? setAt(at + 1) : onClose())}
+    />
+  );
 }
 
 /**
@@ -2342,18 +2452,24 @@ export function MonthlyChecklistModal({
  * pension is worth. The portfolio's closing value is not asked for at all —
  * saving the month records it.
  */
-function Checklist({ onClose }: { onClose: () => void }) {
+function Checklist({
+  month,
+  position,
+  onClose,
+  onDone,
+}: {
+  month: string;
+  /** Where this month sits in a sitting that closes several. */
+  position?: { at: number; of: number };
+  onClose: () => void;
+  /** Saved: on to the next month, or closed when this was the last. */
+  onDone: () => void;
+}) {
   // No pension, no step: the checklist should only ask what applies.
   const hasPension = useFinance((s) => s.accounts.some((a) => isPension(a.kind)));
   const accounts = useFinance((s) => s.accounts);
   const transactions = useFinance((s) => s.transactions);
 
-  /*
-   * The month just finished, not the one running. A checklist done on the
-   * third of the month is closing the month before it, and a partial month
-   * would report a collapse in both income and spending.
-   */
-  const month = lastCompleteMonthKey();
 
   const [index, setIndex] = useState(0);
   const [loaded, setLoaded] = useState<Loaded>(EMPTY_LOAD);
@@ -2459,7 +2575,9 @@ function Checklist({ onClose }: { onClose: () => void }) {
     <Modal
       open
       onClose={onClose}
-      title={`Monthly checklist · closing ${labelMonth(month)}`}
+      title={`Monthly checklist · closing ${labelMonth(month)}${
+        position ? ` · ${position.at} of ${position.of}` : ""
+      }`}
       size="2xl"
     >
       <div className="mb-5 border-b border-line pb-4">
@@ -2533,7 +2651,7 @@ function Checklist({ onClose }: { onClose: () => void }) {
           total={shared.total}
           month={month}
           onBack={back}
-          onDone={onClose}
+          onDone={onDone}
           draft={draft}
           cash={loaded.cash}
           files={loaded.files}

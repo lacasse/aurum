@@ -58,6 +58,11 @@ export interface ImportedRow {
    * that rather than as a duplicate, which it is not.
    */
   paysCard?: boolean;
+  /**
+   * Another file in this import that carries the same movement under a
+   * different name. Left unticked so it is counted once.
+   */
+  alsoIn?: string;
 }
 
 export interface ParseResult {
@@ -973,7 +978,114 @@ export function reconcileCardPayments(
     );
     if (mirror) mirrored.add(mirror.id);
   }
+  /*
+   * The bank's side of a payment whose card statement was saved in an earlier
+   * import. The card's half is already a transfer on record, so the debit is
+   * that transfer's other side, not spending of its own.
+   */
+  for (const r of out) {
+    if (r.type !== "expense" || r.dup || mirrored.has(r.id) || !fromEveryday(r)) continue;
+    const i = stored.findIndex((t, idx) => !used.has(idx) && near(t, r));
+    if (i < 0) continue;
+    used.add(i);
+    mirrored.add(r.id);
+  }
   return out.map((r) => (mirrored.has(r.id) ? { ...r, paysCard: true, include: false } : r));
+}
+
+/**
+ * Everyday-account rows matched by what happened rather than by what it was
+ * called.
+ *
+ * The exact check keys on the payee, and the payee is the part two exports
+ * disagree on: the brokerage report and the bank's own export name the same
+ * e-transfer differently, and a row renamed by hand no longer matches its
+ * import. Money in or out of chequing on one day, of one amount and one
+ * direction, is the same movement however it is named.
+ *
+ * Against the record such a row is already had, so it counts and is not
+ * saved again. Against another file in the same import it is left unticked
+ * and says where its twin is, because neither copy is recorded yet and only a
+ * person can say which name to keep. Rows within one file are never matched
+ * to each other: the same small interest payment can land twice in a day.
+ */
+export function reconcileEveryday(
+  rows: ImportedRow[],
+  existing: Pick<
+    Transaction,
+    "type" | "date" | "amount" | "sourceAccountId" | "destinationAccountId" | "granularity"
+  >[],
+  accounts: Pick<Account, "id" | "kind">[],
+  fromEveryday: (r: ImportedRow) => boolean,
+): ImportedRow[] {
+  const everyday = new Set(accounts.filter((a) => a.kind === "checking").map((a) => a.id));
+  const keyOf = (t: { type: string; date: string; amount: number }) =>
+    `${t.type}|${t.date}|${t.amount.toFixed(2)}`;
+  const stored = countKeys(
+    existing
+      .filter(
+        (t) =>
+          (t.type === "income" || t.type === "expense") &&
+          (t.granularity ?? "individual") === "individual" &&
+          ((t.sourceAccountId && everyday.has(t.sourceAccountId)) ||
+            (t.destinationAccountId && everyday.has(t.destinationAccountId))),
+      )
+      .map(keyOf),
+  );
+  const firstSeen = new Map<string, ImportedRow>();
+  return rows.map((r) => {
+    if (
+      (r.type !== "income" && r.type !== "expense") ||
+      r.paysCard ||
+      r.alsoIn ||
+      !fromEveryday(r)
+    ) {
+      return r;
+    }
+    const k = keyOf(r);
+    const left = stored.get(k) ?? 0;
+    if (left > 0) {
+      stored.set(k, left - 1);
+      if (!firstSeen.has(k)) firstSeen.set(k, r);
+      return r.dup ? r : { ...r, dup: true, include: false };
+    }
+    const twin = firstSeen.get(k);
+    if (twin && twin.sourceFile !== r.sourceFile) {
+      return { ...r, dup: false, include: false, alsoIn: twin.sourceFile };
+    }
+    if (!twin) firstSeen.set(k, r);
+    return r;
+  });
+}
+
+/**
+ * Every cross-row check an import makes, in the order they depend on: card
+ * payments paired first, unnamed debits named from the record, then what is
+ * left matched by date, amount and direction. Both import doors call this,
+ * so a file reconciles the same way whichever one it came through.
+ */
+export function reconcileImport(
+  rows: ImportedRow[],
+  existing: Pick<
+    Transaction,
+    | "type"
+    | "date"
+    | "amount"
+    | "payee"
+    | "category"
+    | "sourceAccountId"
+    | "destinationAccountId"
+    | "granularity"
+  >[],
+  accounts: Pick<Account, "id" | "kind">[],
+  fromEveryday: (r: ImportedRow) => boolean,
+): ImportedRow[] {
+  return reconcileEveryday(
+    nameFromHistory(reconcileCardPayments(rows, existing, accounts, fromEveryday), existing, accounts),
+    existing,
+    accounts,
+    fromEveryday,
+  );
 }
 
 /**

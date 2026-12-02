@@ -406,6 +406,12 @@ export default function GuidePage() {
             around them hold, are counted on the checklist button.
           </p>
           <p>
+            A month with nothing recorded at all is offered when the checklist
+            opens, before the month just finished. Closing it late records its
+            income, spending and trades, but not its portfolio value: today&apos;s
+            prices are not what it was worth then, so it stays on the count.
+          </p>
+          <p>
             For anything older, use{" "}
             <Link href="/transactions" className="text-brand hover:underline">
               Import, on Transactions

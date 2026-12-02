@@ -161,7 +161,7 @@ export function watchList(input: WatchInput): WatchItem[] {
       key: "snapshots",
       tone: "caution",
       title: "Gaps in the portfolio record",
-      detail: `${input.snapshotGaps} month${input.snapshotGaps === 1 ? " has" : "s have"} no recorded portfolio valuation. The monthly checklist fills them in.`,
+      detail: `${input.snapshotGaps} month${input.snapshotGaps === 1 ? " has" : "s have"} no recorded portfolio valuation. Only a month closed when it ends gets one; the monthly checklist offers months left empty.`,
       href: "/investments",
     });
   }

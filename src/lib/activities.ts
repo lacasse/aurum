@@ -109,7 +109,25 @@ export function parseActivitiesCsv(
     skipEmptyLines: true,
     transformHeader: (h: string) => h.replace(/^﻿/, "").trim(),
   });
-  const records = parsed.data as Record<string, string>[];
+  return parseActivityRecords(
+    fileName,
+    parsed.data as Record<string, string>[],
+    existingTxnKeys,
+    existingTradeKeys,
+    merchantRules,
+    userCategories,
+  );
+}
+
+/** The rows of an activity export, already split into named columns. */
+export function parseActivityRecords(
+  fileName: string,
+  records: Record<string, string>[],
+  existingTxnKeys: StoredKeys,
+  existingTradeKeys: ReadonlySet<string>,
+  merchantRules: Record<string, string>,
+  userCategories?: readonly string[],
+): ActivityParseResult {
 
   const cash: ImportedRow[] = [];
   const trades: TradeRow[] = [];
@@ -602,4 +620,73 @@ function incomeHintFor(sub: string): string {
   if (sub === "AFT_IN") return "Salary";
   if (sub === "E_TRFIN" || sub === "P2P") return "Gifts";
   return "";
+}
+
+/**
+ * The bank account's own activity export, which is not the brokerage one.
+ *
+ * It covers one cash account, names the other side in a `payee` column, and
+ * words its types for people ("Withdrawal", "E Transfer") rather than as
+ * codes. Every row is a question the activity parser already answers — is it
+ * salary, rent, a transfer to yourself, a card payment — so the rows are
+ * rewritten into that shape and parsed there, rather than given a second set
+ * of answers that would drift from the first.
+ */
+const CASH_HEADERS = ["transaction_date", "transaction_type", "amount", "status"];
+
+export function isCashActivityExport(fields: string[] | undefined): boolean {
+  if (!fields) return false;
+  const set = new Set(fields.map((f) => f.replace(/^﻿/, "").trim().toLowerCase()));
+  return CASH_HEADERS.every((h) => set.has(h));
+}
+
+/** The brokerage export's type and sub-type for one of this export's rows. */
+function activityTypeOf(type: string, sub: string, amount: number): [string, string] {
+  const t = type.toLowerCase().replace(/\s+/g, "");
+  const s = sub.toLowerCase().replace(/\s+/g, "");
+  if (t === "interest") return ["Interest", ""];
+  if (t === "reimbursement") return ["BonusPayment", "CASHBACK"];
+  if (t === "promotion") return ["BonusPayment", ""];
+  if (t === "internaltransfer") return ["MoneyMovement", "EFT"];
+  if (t === "p2ppayment") return ["MoneyMovement", "P2P"];
+  if (s === "etransfer") return ["MoneyMovement", amount < 0 ? "E_TRFOUT" : "E_TRFIN"];
+  if (s === "aft") return ["MoneyMovement", amount < 0 ? "AFT_OUT" : "AFT_IN"];
+  return ["MoneyMovement", sub.trim()];
+}
+
+/**
+ * This export's rows in the brokerage export's columns, and how many were left
+ * out because the bank never completed them — a rejected e-transfer moved no
+ * money.
+ */
+export function cashActivityRecords(records: Record<string, string>[]): {
+  records: Record<string, string>[];
+  notCompleted: number;
+} {
+  let notCompleted = 0;
+  const out: Record<string, string>[] = [];
+  for (const r of records) {
+    const status = (r.status ?? "").trim().toLowerCase();
+    if (status && status !== "completed") {
+      notCompleted += 1;
+      continue;
+    }
+    const type = (r.transaction_type ?? "").trim();
+    const sub = (r.transaction_sub_type ?? "").trim();
+    const amount = Number(r.amount);
+    const [activityType, activitySubType] = activityTypeOf(type, sub, amount);
+    out.push({
+      effective_date: (r.transaction_date ?? "").trim(),
+      account_type: (r.account_type ?? "").trim() || "Chequing",
+      activity_type: activityType,
+      activity_sub_type: activitySubType,
+      description:
+        type.toLowerCase().replace(/\s+/g, "") === "creditcardpayment"
+          ? "Credit card payment"
+          : (r.payee ?? "").trim() || `${type} ${sub}`.trim(),
+      currency: (r.currency ?? "").trim(),
+      net_cash_amount: (r.amount ?? "").trim(),
+    });
+  }
+  return { records: out, notCompleted };
 }
