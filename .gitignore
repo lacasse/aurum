@@ -54,3 +54,6 @@ next-env.d.ts
 
 # One-off operations on this installation's own data. See ops/README.md.
 /ops/
+
+# Personal instructions for Claude, never committed
+CLAUDE.local.md
