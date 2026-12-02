@@ -50,6 +50,7 @@ import {
   accumulatePositions,
   markAlreadyImported,
   tradeKey,
+  SKIP_MOVE,
   transferFor,
   unanswered,
 } from "@/lib/trades";
@@ -1445,7 +1446,10 @@ function ReviewStep({
       markAlreadyImported(
         trades.filter(
           (t) =>
-            (t.type === "deposit" || t.type === "withdrawal") && t.include && !t.duplicate,
+            (t.type === "deposit" || t.type === "withdrawal") &&
+            t.include &&
+            !t.duplicate &&
+            t.counterAccountId !== SKIP_MOVE,
         ),
         (r) => accountForHint(r, accounts) ?? "",
         holdings,
@@ -1457,7 +1461,7 @@ function ReviewStep({
   const moneyMoves = moneyRows.filter((r) => r.include);
   /* US-dollar cash moved with nothing bought or sold: conversion legs, interest, tax. */
   const conversions = trades.filter(
-    (t) => isCashOnly(t) && t.include && !t.duplicate,
+    (t) => isCashOnly(t) && t.include && !t.duplicate && t.counterAccountId !== SKIP_MOVE,
   );
   const heldBack = moneyRows.filter((r) => !r.include && !r.duplicate);
 

@@ -870,6 +870,41 @@ async function main() {
     await repo.addAppliedConversions(uid, ["2026-01-02|conversion||0|100.00|tfsa"]);
     expect((await repo.getAppliedConversions(uid)).length === 1, "recording a conversion twice keeps it once");
 
+    // Two transactions posted at once to one account both move it. The balance
+    // is read, added to and written back, and without a lock the second write
+    // erased the first.
+    const schema = await import("../src/db/schema");
+    await repo.insertAccount(
+      uid,
+      { id: "race-tfsa", name: "Race TFSA", institution: "Example", kind: "investment", balance: 0, history: [] },
+      await repo.nextPosition(uid, schema.accounts),
+    );
+    const day = new Date().toISOString().slice(0, 10);
+    const deposit = (id: string, amount: number) =>
+      repo.insertTransaction(uid, {
+        id,
+        date: day,
+        type: "transfer",
+        amount,
+        category: "Transfer",
+        sourceAccountId: "owner-chequing",
+        destinationAccountId: "race-tfsa",
+        payee: "Deposit",
+      });
+    const chequingBefore = (await repo.getState(uid)).accounts.find((a) => a.id === "owner-chequing")!.balance;
+    await Promise.all([deposit("race-1", 300), deposit("race-2", 200), deposit("race-3", 100)]);
+    const raced = (await repo.getState(uid)).accounts;
+    expect(
+      raced.find((a) => a.id === "race-tfsa")?.balance === 600,
+      "three transfers posted at once into one account all land in its balance",
+    );
+    expect(
+      raced.find((a) => a.id === "owner-chequing")?.balance === chequingBefore - 600,
+      "…and all leave the account they came from",
+    );
+    for (const id of ["race-1", "race-2", "race-3"]) await repo.removeTransaction(uid, id);
+    await repo.deleteAccountRow(uid, "race-tfsa");
+
     const target = mine.accounts.find((a) => a.id === "owner-chequing")!;
     const targetBefore = (await repo.getState(uid)).accounts.find((a) => a.id === target.id)!;
 
