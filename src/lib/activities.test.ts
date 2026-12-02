@@ -464,6 +464,12 @@ describe("the bank account's own activity export", () => {
     assert.equal(isCashActivityExport(HEADER.split(",")), false);
   });
 
+  test("is not the same bank's card export, which names a merchant rather than a payee", () => {
+    // Read as chequing, its payments came in as income and its purchases were all named "Purchase".
+    const card = ["transaction_date", "account_name", "transaction_type", "status", "merchant", "amount", "currency", "notes", "category", "tags"];
+    assert.equal(isCashActivityExport(card), false);
+  });
+
   test("files every row against chequing, named by its payee", () => {
     const res = parseCash(row("Withdrawal", "Aft", -40, { payee: "ACME POWER" }));
     assert.equal(res.cash.length, 1);
