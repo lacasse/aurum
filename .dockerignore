@@ -31,6 +31,7 @@ docker-compose.*.yml
 # Instructions to whoever works on this, not to whoever runs it.
 AGENTS.md
 CLAUDE.md
+CLAUDE.local.md
 CONTRIBUTING.md
 backup/
 nginx/
