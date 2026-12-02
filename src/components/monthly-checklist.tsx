@@ -2307,8 +2307,11 @@ const STEPS: { key: Step; label: string }[] = [
 export function MonthlyChecklistButton({
   onOpen,
   gaps = 0,
+  className,
 }: {
   onOpen: () => void;
+  /** For a page that sets the button on a surface of its own, as the Overview's hero does. */
+  className?: string;
   /**
    * Months the portfolio record is missing.
    *
@@ -2319,7 +2322,7 @@ export function MonthlyChecklistButton({
   gaps?: number;
 }) {
   return (
-    <Button variant="secondary" onClick={onOpen}>
+    <Button variant="secondary" onClick={onOpen} className={className}>
       <CheckCircle2 size={14} /> Monthly checklist
       {gaps > 0 ? (
         <span
