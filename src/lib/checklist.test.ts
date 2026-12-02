@@ -6,6 +6,7 @@ import {
   incomeBoxes,
   partitionByMonth,
   previousMonthIncome,
+  monthsToClose,
   snapshotGaps,
   tradeDraftFrom,
   unconvertedPrices,
@@ -363,5 +364,30 @@ describe("tradeDraftFrom", () => {
   test("a non-registered trade lands in the brokerage, not the chequing account", () => {
     const d = tradeDraftFrom(imported({ registration: "non-registered" }), accounts);
     assert.equal(d.accountId, "nonreg");
+  });
+});
+
+describe("monthsToClose", () => {
+  const recorded = { "2026-05": 8, "2026-06": 8, "2026-09": 8 };
+
+  test("offers the months with nothing recorded, oldest first", () => {
+    assert.deepEqual(monthsToClose(recorded, [], "2026-11"), ["2026-07", "2026-08", "2026-10"]);
+  });
+
+  test("a month with transactions was closed or imported, so it is not asked for again", () => {
+    assert.deepEqual(
+      monthsToClose(recorded, [{ date: "2026-08-14" }], "2026-11"),
+      ["2026-07", "2026-10"],
+    );
+  });
+
+  test("never offers the month about to be closed, nor anything before the record opens", () => {
+    const out = monthsToClose(recorded, [], "2026-11");
+    assert.ok(!out.includes("2026-11"));
+    assert.ok(out.every((m) => m >= "2026-05"));
+  });
+
+  test("an empty record has nothing to have missed", () => {
+    assert.deepEqual(monthsToClose({}, [], "2026-11"), []);
   });
 });

@@ -63,6 +63,13 @@ One pass that closes the month that has just **finished**, not the one running: 
 income → spending → mergers → trades → pension → room → goals → save. Mergers, room and
 goals appear only when they have something to ask.
 
+**A month you missed is offered first.** When months since the record opened have
+nothing in them — no portfolio value and no transactions — the checklist lists them before
+it starts, each ticked. Untick any you have no statements for; the rest are closed oldest
+first, then the month just finished, so trades land in the order they happened. A month
+closed late records its income, spending and trades but no portfolio value, because
+today's prices are not what it was worth then, so it stays counted on the checklist button.
+
 Everything imported is trimmed to that month. A statement downloaded on the third carries
 a few days of both months, and without the trim those days land silently in the wrong
 month's totals. The file is read first because every step after it is a review of what the
