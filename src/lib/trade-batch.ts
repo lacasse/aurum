@@ -28,6 +28,11 @@ export interface TradeInput {
   cadAmount: string;
   /** For a dividend read from a file, the tax withheld from it, in CAD. */
   taxWithheld?: string;
+  /**
+   * For a buy or sale, the broker's commission in the trade's currency. Paid on
+   * top of a buy and out of a sale's proceeds; `cadAmount` is the trade before it.
+   */
+  commission?: string;
 }
 
 /** Identity for a ticker nobody has held before, which no trade row carries. */
@@ -353,6 +358,15 @@ export function planTrades(
     const qty = Number(row.quantity);
     const px = Number(row.price);
     const isUsd = row.currency === "USD";
+    const fee = row.commission?.trim() ? Number(row.commission) : 0;
+    if (!Number.isFinite(fee) || fee < 0) {
+      return { ok: false, error: `${ticker}: commission must be a number of zero or more.` };
+    }
+    // The commission converts at the rate the trade itself did.
+    const tradeCad = Number(row.cadAmount);
+    const feeCad = isUsd
+      ? fee * (tradeCad > 0 && qty * px > 0 ? tradeCad / (qty * px) : usdCadRate)
+      : fee;
     const lot = lotFor(ticker, row);
     const held = lot.existing != null || lot.shares > 0;
 
@@ -363,10 +377,10 @@ export function planTrades(
       if (!Number.isFinite(px) || px <= 0) {
         return { ok: false, error: `Buy ${ticker}: price must be > 0.` };
       }
-      const costCad = isUsd ? Number(row.cadAmount) || qty * px * usdCadRate : qty * px;
+      const costCad = (isUsd ? Number(row.cadAmount) || qty * px * usdCadRate : qty * px) + feeCad;
       // The cash that paid for the shares leaves the account's balance, in the
       // currency it was paid in; the shares are valued from the holding.
-      if (isUsd) moveCash(row.accountId, -qty * px, row.date, "USD");
+      if (isUsd) moveCash(row.accountId, -(qty * px + fee), row.date, "USD");
       else moveCash(row.accountId, -Math.abs(costCad), row.date);
       const newShares = lot.shares + qty;
       lot.avgCost =
@@ -390,10 +404,9 @@ export function planTrades(
           error: `Sell ${ticker}: cannot sell ${qty} shares, only ${lot.shares} held.`,
         };
       }
-      const proceedsCad = isUsd
-        ? Number(row.cadAmount) || qty * px * usdCadRate
-        : qty * px;
-      if (isUsd) moveCash(row.accountId, qty * px, row.date, "USD");
+      const proceedsCad =
+        (isUsd ? Number(row.cadAmount) || qty * px * usdCadRate : qty * px) - feeCad;
+      if (isUsd) moveCash(row.accountId, qty * px - fee, row.date, "USD");
       else moveCash(row.accountId, Math.abs(proceedsCad), row.date);
       lot.shares -= qty;
       lot.flows.push({

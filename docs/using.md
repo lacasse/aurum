@@ -136,11 +136,15 @@ answer written down in the file:
 Two kinds of row are recorded as transfers rather than as income or spending, because the
 money only moved between your own accounts:
 
-- **A deposit into an investment account** comes from the everyday account — or, where
-  the same amount left another investment account that day, it is one transfer between
-  the two. A deposit in a month kept as monthly totals is matched against that month
-  rather than written beside it. An account moved in from another institution is listed
-  for attention and not recorded.
+- **A deposit into an investment account** comes from wherever the files show it leaving:
+  the chequing account's own line in the same export, the same amount leaving another
+  investment account that day, or the bank's line in another file — same amount, opposite
+  direction, within three days, on a chequing, savings or cash account, which is then left
+  out so the money counts once. When nothing shows the other side — and always for a whole
+  account moved in from another institution — the import asks where it came from, or
+  offers not to record it, and saves nothing until it is answered. A wrong answer is
+  corrected like any transfer, on Transactions. A deposit in a month kept as monthly totals
+  is matched against that month rather than written beside it.
 - **A credit card payment** is recorded once, from the card's statement, as a transfer
   from the everyday account onto that card. The bank's line for the same payment is left
   out, so it is not also counted as spending — including when the card's statement was
@@ -158,10 +162,17 @@ used for that payee next time, on the import page and in the monthly checklist a
 US dollars stay US dollars. A dividend paid in US dollars is added to the account's
 US-dollar cash, and a US-dollar buy or sale takes from or adds to it; the cost base is still
 recorded in Canadian dollars at that day's rate. A **currency conversion** is read as the
-two lines the export writes, one per currency, each moving its own cash. A conversion leaves
-no other record, so the app remembers the ones it has applied and marks them "already have
-it" if the same file is imported again. Withholding tax is paired with the dividend it was
-taken from, and is still recorded as a Canadian-dollar expense.
+two lines the export writes, one per currency, each moving its own cash. Interest, margin
+interest and withholding tax paid in US dollars move the US-dollar cash too, rather than
+becoming Canadian income or spending; withholding tax is still paired with the dividend it
+was taken from. US dollars moving in or out of an account are asked about, since a transfer
+is recorded in Canadian dollars. None of these leaves another record, so the app remembers
+the ones it has applied and marks them "already have it" if the same file is imported
+again.
+
+A **commission** on a buy or sale is read from the export, and can be typed in the trade
+form's Fee box. It is paid on top of a buy and out of a sale, in the trade's currency, and
+is part of the cost base.
 
 Two smaller ones. A **ticker's exchange suffix is ignored when matching an existing
 position** — a broker writes `TSLA.NEO` where you hold `TSLA`, and treating those as

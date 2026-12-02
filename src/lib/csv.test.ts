@@ -8,6 +8,7 @@ import {
   chooseCategory,
   chooseDebt,
   detectFormat,
+  matchMoves,
   nameFromHistory,
   reconcileCardPayments,
   reconcileEveryday,
@@ -15,6 +16,7 @@ import {
   suggestCategory,
   type ImportedRow,
 } from "./csv";
+import type { TradeRow } from "./trades";
 
 describe("detectFormat", () => {
   test("knows a card statement by its columns", () => {
@@ -824,3 +826,46 @@ describe("everyday rows matched by date, amount and direction", () => {
     assert.deepEqual(reconcileEveryday(once, [stored({ amount: 9 })], accounts, everyday), once);
   });
 });
+
+describe("a deposit and the bank's line for it, in two files", () => {
+  const bank = (over: Partial<ImportedRow> = {}): ImportedRow => ({
+    id: "b1", date: "2026-03-03", payee: "Transfer to broker", amount: 300, type: "expense",
+    sourceFile: "bank.csv", category: "Other", suggestedCategory: "Other",
+    confident: false, include: true, dup: false, explicitType: true, ...over,
+  });
+  const deposit = (over: Partial<TradeRow> = {}): TradeRow => ({
+    id: "d1", date: "2026-03-04", type: "deposit", typeRaw: "", ticker: "", quantity: 0,
+    pricePerUnit: 0, transactedAmount: 300, amountCad: 300, registration: "TFSA",
+    registrationRaw: "TFSA", currency: "CAD", include: true, duplicate: false,
+    sourceFile: "broker.csv", ask: true, ...over,
+  });
+  const accounts = [
+    { id: "chq", kind: "checking" as const },
+    { id: "card", kind: "credit" as const },
+    { id: "tfsa", kind: "investment" as const },
+  ];
+
+  test("are one move: the deposit came from that account, and the bank line is left out", () => {
+    const m = matchMoves([deposit()], [bank()], () => "chq", accounts);
+    assert.equal(m.trades[0].ask, false);
+    assert.equal(m.trades[0].counterAccountId, "chq");
+    assert.deepEqual([m.cash[0].include, m.cash[0].fundsMove], [false, true]);
+  });
+
+  test("a card purchase of the same amount is not the other side", () => {
+    const m = matchMoves([deposit()], [bank()], () => "card", accounts);
+    assert.equal(m.trades[0].ask, true);
+    assert.equal(m.cash[0].include, true);
+  });
+
+  test("too far apart, or the wrong direction, stays asked about", () => {
+    assert.equal(matchMoves([deposit()], [bank({ date: "2026-03-20" })], () => "chq", accounts).trades[0].ask, true);
+    assert.equal(matchMoves([deposit()], [bank({ type: "income" })], () => "chq", accounts).trades[0].ask, true);
+  });
+
+  test("one bank line pays for one deposit", () => {
+    const m = matchMoves([deposit(), deposit({ id: "d2" })], [bank()], () => "chq", accounts);
+    assert.deepEqual(m.trades.map((t) => t.ask), [false, true]);
+  });
+});
+

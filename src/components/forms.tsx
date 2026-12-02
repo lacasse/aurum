@@ -1101,6 +1101,7 @@ interface TradeRow {
   accountId: string;
   currency: string;
   cadAmount: string; // CAD equivalent for USD trades
+  commission: string; // broker's fee, in the trade's currency
 }
 
 function emptyRow(): TradeRow {
@@ -1114,6 +1115,7 @@ function emptyRow(): TradeRow {
     accountId: "",
     currency: "CAD",
     cadAmount: "",
+    commission: "",
   };
 }
 
@@ -1261,6 +1263,7 @@ export interface TradeDraft {
   currency: string;
   cadAmount: string;
   taxWithheld?: string;
+  commission?: string;
 }
 
 export function TradeEntry({
@@ -1513,11 +1516,15 @@ export function TradeEntry({
     if (!Number.isFinite(qty) || !Number.isFinite(px) || qty <= 0 || px <= 0) {
       return 0;
     }
+    const fee = Number(row.commission) || 0;
+    // Paid on top of a buy, out of a sale; nothing else carries one.
+    const sign = row.action === "buy" ? 1 : row.action === "sell" ? -1 : 0;
     if (row.currency === "USD") {
       const typed = Number(row.cadAmount);
-      return Number.isFinite(typed) && typed > 0 ? typed : qty * px * usdCadRate;
+      const rate = Number.isFinite(typed) && typed > 0 ? typed / (qty * px) : usdCadRate;
+      return (qty * px + sign * fee) * rate;
     }
-    return qty * px;
+    return qty * px + sign * fee;
   };
 
   const active = rows.filter((r) => !isBlankRow(r));
@@ -1539,7 +1546,7 @@ export function TradeEntry({
           className="grid items-end gap-2 rounded-lg border border-line bg-elevated/60 p-3"
           style={{
             gridTemplateColumns:
-              "minmax(110px,1fr) minmax(118px,124px) minmax(80px,110px) minmax(60px,80px) minmax(60px,90px) minmax(90px,140px) minmax(70px,90px) minmax(80px,110px)" +
+              "minmax(110px,1fr) minmax(118px,124px) minmax(80px,110px) minmax(60px,80px) minmax(60px,90px) minmax(56px,72px) minmax(90px,140px) minmax(70px,90px) minmax(80px,110px)" +
               (rows.length > 1 ? " 32px" : ""),
           }}
         >
@@ -1607,6 +1614,19 @@ export function TradeEntry({
                       ? "Market"
                       : "0.00"
               }
+            />
+          </Field>
+          <Field label={idx === 0 ? "Fee" : undefined}>
+            <Input
+              type="number"
+              step="any"
+              min="0"
+              aria-label="Commission"
+              title="The broker's commission, in the trade's currency"
+              value={row.action === "buy" || row.action === "sell" ? row.commission : ""}
+              onChange={(e) => update(row.id, "commission", e.target.value)}
+              placeholder="0"
+              disabled={row.action !== "buy" && row.action !== "sell"}
             />
           </Field>
           <Field label={idx === 0 ? "Account" : undefined}>

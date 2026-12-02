@@ -857,6 +857,19 @@ async function main() {
     expect(theirs.budgets.length === 0 && theirs.categories.length === 0, "…none of their budgets or categories");
     expect(Object.keys(await repo.getSnapshotHistory(other)).length === 0, "…and none of their month-end values");
 
+    // The conversions a user has applied are theirs: another user neither sees
+    // them nor, by adding their own, changes them.
+    await repo.addAppliedConversions(uid, ["2026-01-02|conversion||0|100.00|tfsa"]);
+    expect((await repo.getAppliedConversions(other)).length === 0, "…nor the currency conversions they applied");
+    await repo.addAppliedConversions(other, ["2026-01-03|conversion||0|50.00|rrsp"]);
+    const ownConversions = await repo.getAppliedConversions(uid);
+    expect(
+      ownConversions.length === 1 && ownConversions[0].includes("100.00"),
+      "another user's conversions neither replace nor join the first user's",
+    );
+    await repo.addAppliedConversions(uid, ["2026-01-02|conversion||0|100.00|tfsa"]);
+    expect((await repo.getAppliedConversions(uid)).length === 1, "recording a conversion twice keeps it once");
+
     const target = mine.accounts.find((a) => a.id === "owner-chequing")!;
     const targetBefore = (await repo.getState(uid)).accounts.find((a) => a.id === target.id)!;
 

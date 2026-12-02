@@ -64,7 +64,7 @@ describe("the account a row names", () => {
       activityRow({
         date: "2026-08-05", accountId: "BB2", accountType: "RRSP",
         activityType: "Tax", subType: "NRT", description: "Non-resident tax",
-        currency: "USD", netCash: -2.15,
+        currency: "CAD", netCash: -2.15,
       }),
     );
     assert.equal(res.cash[0].accountHint, "RRSP");
@@ -163,13 +163,13 @@ describe("parseActivitiesCsv", () => {
     assert.equal(res.skipped.find((s) => s.reason === "moves between your investment accounts")?.count, 1);
   });
 
-  test("an account moved in from another institution is surfaced, not recorded", () => {
+  test("an account moved in from another institution is surfaced as a question, not recorded as a guess", () => {
     const res = parse(
       cashRow({ date: "2026-08-14", accountId: "FF6", accountType: "Non-registered margin", subType: "TRANSFER_TF", description: "Money transfer into the account", netCash: 9000 }),
     );
-    assert.equal(res.trades.length, 0);
     assert.equal(res.cash.length, 0);
-    assert.equal(res.needsAttention.length, 1);
+    assert.equal(res.trades.length, 1);
+    assert.equal(res.trades[0].ask, true, "nothing is saved until a person says where it came from");
   });
 
   test("every investment account records its deposits and withdrawals", () => {
@@ -506,3 +506,149 @@ describe("the bank account's own activity export", () => {
     assert.deepEqual(res.cash.map((c) => c.payee), ["EMPLOYER", "Interest", "Cash back"]);
   });
 });
+
+describe("interest and tax paid in US dollars", () => {
+  test("move the account's US-dollar cash instead of becoming Canadian income or spending", () => {
+    const res = parse(
+      activityRow({
+        date: "2025-04-15",
+        accountType: "RRSP",
+        activityType: "Interest",
+        subType: "-",
+        description: "Stock lending monthly interest payment",
+        currency: "USD",
+        netCash: 0.05,
+      }),
+      activityRow({
+        date: "2025-04-15",
+        accountType: "RRSP",
+        activityType: "Interest",
+        subType: "-",
+        description: "Stock lending monthly interest payment",
+        currency: "CAD",
+        netCash: 0.02,
+      }),
+      activityRow({
+        date: "2025-04-01",
+        accountType: "Non-registered margin",
+        activityType: "InterestCharged",
+        subType: "-",
+        description: "Margin Interest Charges",
+        currency: "USD",
+        netCash: -0.03,
+      }),
+    );
+    const cash = res.trades.filter((t) => t.type === "cash");
+    assert.deepEqual(
+      cash.map((t) => [t.typeRaw, t.currency, t.transactedAmount, t.incoming]),
+      [
+        ["interest", "USD", 0.05, true],
+        ["margin interest", "USD", 0.03, false],
+      ],
+    );
+    // The Canadian-dollar interest is still income, as before.
+    assert.deepEqual(
+      res.cash.map((r) => [r.payee, r.amount]),
+      [["Interest", 0.02]],
+    );
+  });
+
+  test("tax on a US-dollar dividend leaves US cash and is still paired with the dividend", () => {
+    const res = parse(
+      activityRow({
+        date: "2025-05-05",
+        accountType: "RRSP",
+        activityType: "Dividend",
+        subType: "-",
+        description: "MSFT - Microsoft Corp: Cash dividend distribution",
+        symbol: "MSFT",
+        currency: "USD",
+        netCash: 10,
+      }),
+      activityRow({
+        date: "2025-05-05",
+        accountType: "RRSP",
+        activityType: "Tax",
+        subType: "NRT",
+        description: "Non-resident tax",
+        currency: "USD",
+        netCash: -1.5,
+      }),
+    );
+    const tax = res.trades.find((t) => t.type === "cash");
+    assert.equal(tax?.typeRaw, "withholding tax · MSFT");
+    assert.equal(tax?.incoming, false);
+    assert.equal(tax?.transactedAmount, 1.5);
+    assert.equal(res.cash.length, 0, "no Canadian-dollar expense");
+    assert.equal(res.trades.find((t) => t.type === "dividend")?.taxWithheld, 1.5);
+  });
+});
+
+describe("a commission on the export", () => {
+  test("is carried on the trade", () => {
+    const res = parse(
+      tradeRow({
+        date: "2025-06-02",
+        accountType: "TFSA",
+        symbol: "VFV",
+        name: "Vanguard S&P 500",
+        quantity: 10,
+        unitPrice: 100,
+        side: "BUY",
+        commission: 5,
+        netCash: -1005,
+      }),
+    );
+    assert.equal(res.trades[0].commission, 5);
+  });
+});
+
+describe("money moving into an investment account", () => {
+  const deposit = (over = {}) =>
+    activityRow({
+      date: "2025-07-02",
+      accountType: "TFSA",
+      activityType: "MoneyMovement",
+      subType: "TRANSFER",
+      description: "Money transfer into the account",
+      currency: "CAD",
+      netCash: 300,
+      ...over,
+    });
+
+  test("is taken as from chequing when the chequing line is in the file", () => {
+    const res = parse(
+      deposit(),
+      activityRow({
+        date: "2025-07-02",
+        accountType: "Chequing",
+        activityType: "MoneyMovement",
+        subType: "TRANSFER",
+        description: "Money transfer out of the account",
+        currency: "CAD",
+        netCash: -300,
+      }),
+    );
+    assert.equal(res.trades[0].type, "deposit");
+    assert.equal(res.trades[0].ask, undefined);
+  });
+
+  test("is asked about when nothing in the file shows where it came from", () => {
+    assert.equal(parse(deposit()).trades[0].ask, true);
+  });
+
+  test("a whole account moved in from another institution is asked about, not dropped", () => {
+    const res = parse(deposit({ subType: "TRANSFER_TF", netCash: 5000 }));
+    assert.equal(res.trades[0].type, "deposit");
+    assert.equal(res.trades[0].ask, true);
+  });
+
+  test("US dollars leaving can only move US cash, and are asked about", () => {
+    const res = parse(deposit({ currency: "USD", netCash: -40, description: "Money transfer out of the account" }));
+    assert.deepEqual(
+      [res.trades[0].type, res.trades[0].currency, res.trades[0].incoming, res.trades[0].ask],
+      ["cash", "USD", false, true],
+    );
+  });
+});
+

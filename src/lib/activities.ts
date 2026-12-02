@@ -153,6 +153,13 @@ export function parseActivityRecords(
    */
   const transferSides = new Set<string>();
   /*
+   * The chequing account's own money movements, by day and amount. A deposit
+   * into an investment account with one of these beside it plainly came from
+   * the chequing account; one without it came from somewhere the file does not
+   * show, and is asked about rather than assumed.
+   */
+  const chequingSides = new Set<string>();
+  /*
    * A ticker that became another ticker.
    *
    * Norbert's Gambit buys the US-dollar listing of a currency ETF and sells the
@@ -195,6 +202,7 @@ export function parseActivityRecords(
       registration &&
       (r.activity_type ?? "").trim() === "MoneyMovement" &&
       (r.activity_sub_type ?? "").trim() !== ACCOUNT_MOVED_IN &&
+      (r.currency ?? "").trim().toUpperCase() !== "USD" &&
       Number.isFinite(amount) &&
       amount !== 0
     ) {
@@ -227,6 +235,9 @@ export function parseActivityRecords(
     if (Number.isFinite(amount) && amount !== 0) {
       if (registrationOf(r.account_type ?? "") && isInternalTransfer(sub, desc)) {
         transferSides.add(`${date}|${Math.abs(amount).toFixed(2)}`);
+      }
+      if (isChequing(r.account_type ?? "") && type === "MoneyMovement") {
+        chequingSides.add(`${date}|${Math.abs(amount).toFixed(2)}`);
       }
       if (sub === "E_TRFOUT") {
         const key = Math.abs(amount).toFixed(2);
@@ -286,6 +297,7 @@ export function parseActivityRecords(
     const amount = Number(r.net_cash_amount);
     const quantity = Number(r.quantity);
     const unitPrice = Number(r.unit_price);
+    const commission = Math.abs(Number(r.commission)) || 0;
     const registration = registrationOf(accountType);
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue; // trailing "As of" line
@@ -337,12 +349,16 @@ export function parseActivityRecords(
       price: number,
       cashAmount: number,
       fromRegistration?: Registration,
+      label?: string,
     ) => {
       const moneyOnly =
-        tradeType === "deposit" || tradeType === "withdrawal" || tradeType === "conversion";
+        tradeType === "deposit" ||
+        tradeType === "withdrawal" ||
+        tradeType === "conversion" ||
+        tradeType === "cash";
       if (!symbol && !moneyOnly) {
         drop("security rows with no symbol");
-        return;
+        return undefined;
       }
       /*
        * A journalled ticker is the same security under its other listing — the
@@ -367,7 +383,7 @@ export function parseActivityRecords(
         id: rowId("trd"),
         date,
         type: tradeType,
-        typeRaw: `${type} ${sub}`.trim(),
+        typeRaw: label ?? `${type} ${sub}`.trim(),
         ticker,
         quantity: Math.abs(qty),
         pricePerUnit: Math.abs(price),
@@ -381,14 +397,25 @@ export function parseActivityRecords(
         duplicate: false,
         sourceFile: fileName,
         ...(fromRegistration ? { fromRegistration } : {}),
-        ...(tradeType === "conversion" ? { incoming: cashAmount > 0 } : {}),
+        ...(tradeType === "conversion" || tradeType === "cash" ? { incoming: cashAmount > 0 } : {}),
+        ...(commission > 0 && (tradeType === "buy" || tradeType === "sell") ? { commission } : {}),
       };
       const key = tradeKey(row);
       row.duplicate = seenTrade.has(key);
       row.include = !row.duplicate;
       seenTrade.add(key);
       trades.push(row);
+      return row;
     };
+
+    /*
+     * Interest, margin interest and withholding tax paid in US dollars move the
+     * account's US-dollar cash, as the export says they did. Recorded as a
+     * Canadian-dollar income or expense they landed in the wrong currency,
+     * unconverted.
+     */
+    const usdCash = registration !== null && currency === "USD";
+    const cashLeg = (label: string) => addTrade("cash", 0, 0, amount, undefined, label);
 
     switch (type) {
       case "Trade": {
@@ -408,6 +435,7 @@ export function parseActivityRecords(
          * interest rather than a row to throw away.
          */
         if (registration && symbol) addTrade("dividend", 0, 0, amount);
+        else if (usdCash) cashLeg("interest");
         else addCash("income", "Interest", "Interest", desc);
         break;
       case "BonusPayment":
@@ -419,7 +447,8 @@ export function parseActivityRecords(
         );
         break;
       case "InterestCharged":
-        addCash("expense", "Margin interest", "Fees", desc);
+        if (usdCash) cashLeg("margin interest");
+        else addCash("expense", "Margin interest", "Fees", desc);
         break;
       case "Tax": {
         /*
@@ -430,10 +459,12 @@ export function parseActivityRecords(
         const paying = [...(dividendsOn.get(payDay(date, accountType)) ?? [])];
         if (paying.length === 1) {
           const ticker = paying[0];
-          addCash("expense", `Withholding tax · ${ticker}`, "Taxes", desc);
+          if (usdCash) cashLeg(`withholding tax · ${ticker}`);
+          else addCash("expense", `Withholding tax · ${ticker}`, "Taxes", desc);
           withheld.push({ date, accountType, ticker, amount: Math.abs(amount), currency });
         } else {
-          addCash("expense", "Withholding tax", "Taxes", desc);
+          if (usdCash) cashLeg("withholding tax");
+          else addCash("expense", "Withholding tax", "Taxes", desc);
           needsAttention.push(
             `${date} ${accountType}: withholding tax with ${
               paying.length === 0 ? "no dividend" : `${paying.length} dividends`
@@ -517,22 +548,35 @@ export function parseActivityRecords(
          * used to be dropped with the chequing side it mirrors, and with both
          * halves gone an RRSP deposit counted towards no contribution room.
          */
-        if (registration && sub === ACCOUNT_MOVED_IN) {
-          /*
-           * A whole account brought over from another institution. It is
-           * neither new money nor a payment out of the everyday account, so
-           * nothing is guessed for it.
-           */
-          drop("accounts moved in from another institution");
-          needsAttention.push(`${date}: ${accountType} — account moved in from another institution`);
-          break;
-        }
         if (registration && pairedOut.has(index)) {
           drop("moves between your investment accounts");
           break;
         }
+        if (registration && currency === "USD") {
+          /*
+           * US dollars arriving or leaving. A transfer is recorded in Canadian
+           * dollars, so this can only move the account's US cash, and the file
+           * cannot say where it went: the person is asked.
+           */
+          const row = addTrade("cash", 0, 0, amount, undefined, amount > 0 ? "transfer in" : "transfer out");
+          if (row) row.ask = true;
+          break;
+        }
         if (registration) {
-          addTrade(amount > 0 ? "deposit" : "withdrawal", 0, 0, amount, pairedFrom.get(index));
+          const row = addTrade(amount > 0 ? "deposit" : "withdrawal", 0, 0, amount, pairedFrom.get(index));
+          /*
+           * Asked about unless the file shows the other side: a same-day move
+           * out of another investment account, or the chequing account's own
+           * line. A whole account brought over from another institution never
+           * has one, and is neither new money nor a payment from chequing.
+           */
+          if (
+            row &&
+            (sub === ACCOUNT_MOVED_IN ||
+              (!pairedFrom.has(index) && !chequingSides.has(`${date}|${Math.abs(amount).toFixed(2)}`)))
+          ) {
+            row.ask = true;
+          }
           break;
         }
         if (isInternalTransfer(sub, desc)) {
