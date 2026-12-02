@@ -632,7 +632,7 @@ function incomeHintFor(sub: string): string {
  * rewritten into that shape and parsed there, rather than given a second set
  * of answers that would drift from the first.
  */
-const CASH_HEADERS = ["transaction_date", "transaction_type", "amount", "status"];
+const CASH_HEADERS = ["transaction_date", "transaction_type", "amount", "status", "payee"];
 
 export function isCashActivityExport(fields: string[] | undefined): boolean {
   if (!fields) return false;
