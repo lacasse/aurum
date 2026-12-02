@@ -3,6 +3,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { db } from "./index";
 import {
   claimPlaceholderOwner,
+  hasPlaceholderOwner,
   countUsers,
   firstAdmin,
   insertUser,
@@ -11,7 +12,7 @@ import {
   seed,
   setContributionLimits,
 } from "./repo";
-import { bootstrapUserFromEnv } from "@/lib/bootstrap-user";
+import { assertNotExamplePassword, bootstrapUserFromEnv } from "@/lib/bootstrap-user";
 import {
   generateSampleData,
   generateSampleLimits,
@@ -67,9 +68,11 @@ async function ensureFirstUser(): Promise<void> {
    * password hash on that same row — is what makes the owner of those rows the
    * person who already signs in, rather than a second account beside theirs.
    */
-  if (first && (await claimPlaceholderOwner(first.username, first.passwordHash))) return;
-  if ((await countUsers()) > 0) return;
   if (!first) return;
+  if (!(await hasPlaceholderOwner()) && (await countUsers()) > 0) return;
+  // An account is about to be made from .env, and never from the published example password.
+  assertNotExamplePassword(process.env);
+  if (await claimPlaceholderOwner(first.username, first.passwordHash)) return;
   await insertUser(first);
 }
 

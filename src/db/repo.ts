@@ -812,6 +812,12 @@ export async function firstAdmin(): Promise<UserRow | null> {
 /** The name migration 0027 gave the account it created to own existing rows. */
 export const PLACEHOLDER_USERNAME = "__unclaimed__";
 
+/** Whether the account migration 0027 made to own existing rows is still unclaimed. */
+export async function hasPlaceholderOwner(): Promise<boolean> {
+  const [row] = await db.select({ id: users.id }).from(users).where(eq(users.username, PLACEHOLDER_USERNAME));
+  return row !== undefined;
+}
+
 /**
  * Turns the placeholder owner into the deployment's own account, if it is
  * still waiting to be claimed. True when it was claimed by this call.

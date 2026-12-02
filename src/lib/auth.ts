@@ -21,7 +21,14 @@ function requireEnv(name: string): string {
 }
 
 function getSecret(): string {
-  return requireEnv("AUTH_SECRET");
+  const secret = requireEnv("AUTH_SECRET");
+  // The example value is published in the repo, so anyone could forge a session signed with it.
+  if (secret.includes("change-me")) {
+    throw new Error(
+      "AUTH_SECRET is still the example value from .env.example. Set a long random one (openssl rand -hex 32) before starting Aurum.",
+    );
+  }
+  return secret;
 }
 
 export interface AuthCredentials {

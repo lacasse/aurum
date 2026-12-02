@@ -38,6 +38,7 @@ services:
       retries: 12
 
   app:
+    build: .
     image: finance-app:latest
     restart: unless-stopped
     security_opt:
@@ -74,25 +75,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-
-  adminer:
-    image: adminer:4.8.1
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - SETGID
-      - SETUID
-    environment:
-      ADMINER_DEFAULT_SERVER: db
-      ADMINER_DESIGN: dracula
-    expose:
-      - "8080"
-    depends_on:
-      - db
 
   backup:
     image: postgres:17
@@ -153,8 +135,8 @@ services:
       # puts the whole financial record on anything that can route to this
       # machine — behind a login, but reachable, and reachable is the part
       # worth deciding rather than inheriting. Bound to 127.0.0.1 the app is
-      # reached from this host, or through an SSH tunnel from elsewhere:
-      #   ssh -N -L 8443:localhost:443 user@<host>
+      # reached from this host only; a docker-compose.override.yml publishing
+      # "80:80" and "443:443" opens it to the network (see the README).
       #
       # Going internet-facing later means dropping the 80 line entirely rather
       # than widening it — a redirect is the only thing it serves, and an
@@ -163,13 +145,9 @@ services:
       # with a real one. Nothing else here changes.
       - "127.0.0.1:80:80"
       - "127.0.0.1:443:443"
-      # Adminer UI. Reach it via SSH tunnel:
-      #   ssh -N -L 8443:localhost:8443 user@<host>
-      - "127.0.0.1:8443:8443"
     entrypoint: ["/bin/sh", "/entrypoint.sh"]
     depends_on:
       - app
-      - adminer
 
 volumes:
   pgdata:

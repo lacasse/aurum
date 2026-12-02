@@ -16,6 +16,19 @@ import { normaliseUsername } from "./usernames";
  * here: a brand-new installation with no credentials in its environment is
  * expected, and the app says so on its first run rather than refusing to start.
  */
+/**
+ * Refuse to create the first account from the example password, which is
+ * published in the repo. Only called when an account is about to be created:
+ * an installation that already has users may still carry it, unread, in `.env`.
+ */
+export function assertNotExamplePassword(env: NodeJS.ProcessEnv | Record<string, string | undefined>): void {
+  if (!(env.AUTH_PASSWORD_HASH ?? "").trim() && (env.AUTH_PASSWORD ?? "").includes("change-me")) {
+    throw new Error(
+      "AUTH_PASSWORD is still the example value from .env.example. Set your own before the first start.",
+    );
+  }
+}
+
 export function bootstrapUserFromEnv(env: NodeJS.ProcessEnv | Record<string, string | undefined>): {
   id: string;
   username: string;
