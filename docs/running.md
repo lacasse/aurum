@@ -15,7 +15,6 @@ commands need no `-p` flag.
 | --- | --- | --- |
 | app | https://localhost | Next.js app + JSON API (HTTPS only) |
 | db | internal :5432 | PostgreSQL 17 (volume `pgdata` persists data) |
-| adminer | localhost:8443 (loopback only) | DB browser (server: `db`), reach it via an SSH tunnel |
 
 Only HTTPS is exposed. A self-signed certificate is generated automatically on first
 startup (stored in the `certs` volume). HTTP requests on port 80 redirect to HTTPS. Since
@@ -24,12 +23,9 @@ the certificate is self-signed, browsers will show a warning you'll need to acce
 ## What is reachable, and from where
 
 **Every published port binds to `127.0.0.1`.** Nothing listens on a routable address, so the
-app answers on this host and nowhere else — from another machine, reach it through an SSH
-tunnel rather than by opening a port:
-
-```bash
-ssh -N -L 8443:localhost:443 user@<host>   # then https://localhost:8443
-```
+app answers on this host and nowhere else. To reach it from other devices on your network,
+publish the ports on every interface with the override shown in the
+[README](../README.md#install).
 
 A port published as `"443:443"` listens on *every* interface. That is a decision worth
 making rather than inheriting: everything this app holds is behind a login, but a login is

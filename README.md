@@ -31,6 +31,9 @@ Edit `.env` before the first start:
 - `BACKUP_ENCRYPTION_KEY` (optional) encrypts backups. Use `openssl rand -hex 32` and keep
   a copy somewhere other than this machine.
 
+The app will not create an account or sign anyone in while `AUTH_PASSWORD` or `AUTH_SECRET`
+still holds the example value.
+
 Then start it:
 
 ```bash
@@ -38,13 +41,21 @@ docker compose up -d --build
 ```
 
 Open <https://localhost> and accept the self-signed certificate warning. Every port binds
-to `127.0.0.1`, so from another machine use an SSH tunnel:
+to `127.0.0.1`, so out of the box only this machine can reach it. To reach it from other
+devices on your network, publish the ports on every interface in a
+`docker-compose.override.yml` beside `docker-compose.yml`:
 
-```bash
-ssh -N -L 8443:localhost:443 user@<host>
+```yaml
+services:
+  proxy:
+    ports: !override
+      - "80:80"
+      - "443:443"
 ```
 
-Then open <https://localhost:8443>. Invite anyone else from **Settings → People**.
+Then run `docker compose up -d` and open `https://<host>`. Anything that can route to the
+machine reaches the login page, so keep it off the open internet. Invite anyone else from
+**Settings → People**.
 
 **Never run `docker compose down -v` or `docker volume prune`.** They delete the database
 and its backups. `docker compose down` on its own is safe.

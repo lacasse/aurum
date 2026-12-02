@@ -140,6 +140,18 @@ describe("sessions", () => {
     }
   });
 
+  test("refuses to sign with the example secret from .env.example", () => {
+    const session = createSession("user-1111");
+    const previous = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = "change-me-to-a-long-random-secret";
+    try {
+      assert.throws(() => createSession("user-1111"), /example value/);
+      assert.equal(verifySession(session.value), false);
+    } finally {
+      process.env.AUTH_SECRET = previous;
+    }
+  });
+
   test("clearSession expires the cookie immediately", () => {
     const cleared = clearSession();
     assert.equal(cleared.maxAge, 0);
