@@ -10,6 +10,7 @@ import { selectEodhdDue, utcDay } from "@/lib/eodhd-quota";
 import {
   priceSource,
   staleTickers,
+  eodhdFallbackSymbol,
   toEodhdSymbol,
   toTwelveDataSymbol,
   toUsdCryptoSymbol,
@@ -82,17 +83,41 @@ async function fetchTwelveData(
 
 /* ── EODHD (Canadian equities, free 20/day, EOD only) ── */
 
-async function fetchEodhd(
-  items: { ticker: string; symbol: string }[],
-  token: string,
-): Promise<Map<string, number>> {
-  if (items.length === 0 || !token) return new Map();
-  const out = new Map<string, number>();
-
+/** One symbol's last close; `missing` when EODHD says it has no such symbol. */
+async function fetchEodhdClose(symbol: string, token: string): Promise<number | "missing" | null> {
   const to = new Date();
   const from = new Date(to);
   from.setDate(from.getDate() - 7);
   const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  try {
+    const url = `https://eodhd.com/api/eod/${encodeURIComponent(symbol)}?api_token=${encodeURIComponent(token)}&fmt=json&period=1d&from=${fmt(from)}&to=${fmt(to)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (res.status === 404) return "missing";
+    if (!res.ok) {
+      console.warn(`[prices] EODHD ${res.status} for ${symbol}`);
+      return null;
+    }
+    const data = (await res.json()) as
+      | { close?: number }[]
+      | { Message?: string };
+    if (!Array.isArray(data) || data.length === 0) return null;
+    const px = data[data.length - 1]?.close;
+    return px != null && Number.isFinite(px) && px > 0 ? Math.round(px * 100) / 100 : null;
+  } catch {
+    console.warn(`[prices] EODHD fetch failed for ${symbol}`);
+    return null;
+  }
+}
+
+async function fetchEodhd(
+  items: { ticker: string; symbol: string }[],
+  token: string,
+  userId: string,
+  now: Date,
+  force: boolean,
+): Promise<Map<string, number>> {
+  if (items.length === 0 || !token) return new Map();
+  const out = new Map<string, number>();
 
   /*
    * Every ticker reached for is recorded, whether or not a price came back.
@@ -105,29 +130,33 @@ async function fetchEodhd(
    */
   const attempted: string[] = [];
 
+  const retry: { ticker: string; symbol: string }[] = [];
+
   for (const item of items) {
     attempted.push(item.ticker);
-    try {
-      const url = `https://eodhd.com/api/eod/${encodeURIComponent(item.symbol)}?api_token=${encodeURIComponent(token)}&fmt=json&period=1d&from=${fmt(from)}&to=${fmt(to)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) {
-        console.warn(`[prices] EODHD ${res.status} for ${item.symbol}`);
-        continue;
-      }
-      const data = (await res.json()) as
-        | { close?: number }[]
-        | { Message?: string };
-      if (!Array.isArray(data) || data.length === 0) continue;
-      const last = data[data.length - 1];
-      const px = last?.close;
-      if (px != null && Number.isFinite(px) && px > 0) {
-        out.set(item.ticker, Math.round(px * 100) / 100);
-      }
-    } catch {
-      console.warn(`[prices] EODHD fetch failed for ${item.symbol}`);
-    }
+    const px = await fetchEodhdClose(item.symbol, token);
+    if (typeof px === "number") out.set(item.ticker, px);
+    const fallback = px === "missing" ? eodhdFallbackSymbol(item.symbol) : null;
+    if (fallback) retry.push({ ticker: item.ticker, symbol: fallback });
     if (items.length > 1) await new Promise((r) => setTimeout(r, 250));
   }
+
+  /*
+   * A retry is a call of its own, so it is reserved like any other: the
+   * allowance the caller reserved covered one call per ticker, not two.
+   * shortcut: a ticker found only under its fallback spends two calls every
+   * day; rename it to the symbol that answered, or remember the mapping if
+   * these become common.
+   */
+  const extra = retry.length > 0 ? await reserveEodhdCalls(userId, retry.length, now, undefined, force) : 0;
+  for (const item of retry.slice(0, extra)) {
+    const px = await fetchEodhdClose(item.symbol, token);
+    if (typeof px === "number") {
+      out.set(item.ticker, px);
+      console.warn(`[prices] EODHD knows ${item.ticker} only as ${item.symbol}; renaming the holding saves a call a day`);
+    }
+  }
+
   await recordEodhdFetched(attempted);
   return out;
 }
@@ -262,7 +291,7 @@ export async function GET(req: Request) {
 
     const [twelvePrices, eodhdPrices] = await Promise.all([
       fetchTwelveData(user.id, twelveDataItems, keys.twelvedata, force),
-      fetchEodhd(eodhdToFetch, keys.eodhd),
+      fetchEodhd(eodhdToFetch, keys.eodhd, user.id, nowDate, force),
     ]);
 
     /*

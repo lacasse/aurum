@@ -64,6 +64,18 @@ export function toEodhdSymbol(ticker: string): string {
   return `${t}.TO`; // default to TSX
 }
 
+/**
+ * The symbol to try when EODHD does not know a `.NEO` listing.
+ *
+ * Cboe Canada, formerly NEO, lists depositary receipts, and EODHD files some
+ * of them under Toronto instead: XYZ.NEO is unknown to it while XYZ.TO
+ * answers. Null for any other suffix, which has nowhere else to look.
+ */
+export function eodhdFallbackSymbol(symbol: string): string | null {
+  const s = symbol.trim().toUpperCase();
+  return s.endsWith(".NEO") ? `${s.slice(0, -".NEO".length)}.TO` : null;
+}
+
 /* ── Price source routing ── */
 
 /**

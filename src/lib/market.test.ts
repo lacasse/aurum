@@ -1,6 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
+  eodhdFallbackSymbol,
   isCoinTicker,
   priceSource,
   staleTickers,
@@ -83,6 +84,15 @@ describe("toEodhdSymbol", () => {
     assert.equal(toEodhdSymbol("XEQT"), "XEQT.TO");
     assert.equal(toEodhdSymbol("RETL.NEO"), "RETL.NEO");
     assert.equal(toEodhdSymbol("cryp-a.to"), "CRYP-A.TO");
+  });
+});
+
+describe("eodhdFallbackSymbol", () => {
+  test("a NEO listing is retried on Toronto, and nothing else is retried", () => {
+    assert.equal(eodhdFallbackSymbol("XYZ.NEO"), "XYZ.TO");
+    assert.equal(eodhdFallbackSymbol("xyz-u.neo"), "XYZ-U.TO");
+    assert.equal(eodhdFallbackSymbol("XEQT.TO"), null);
+    assert.equal(eodhdFallbackSymbol("ABC.V"), null);
   });
 });
 
