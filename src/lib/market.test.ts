@@ -1,12 +1,14 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
+  eodhdFallbackSymbol,
   isCoinTicker,
   priceSource,
   staleTickers,
   toEodhdSymbol,
   toTwelveDataSymbol,
   toUsdCryptoSymbol,
+  listingRenames,
 } from "./market";
 
 describe("priceSource", () => {
@@ -86,6 +88,15 @@ describe("toEodhdSymbol", () => {
   });
 });
 
+describe("eodhdFallbackSymbol", () => {
+  test("a NEO listing is retried on Toronto, and nothing else is retried", () => {
+    assert.equal(eodhdFallbackSymbol("XYZ.NEO"), "XYZ.TO");
+    assert.equal(eodhdFallbackSymbol("xyz-u.neo"), "XYZ-U.TO");
+    assert.equal(eodhdFallbackSymbol("XEQT.TO"), null);
+    assert.equal(eodhdFallbackSymbol("ABC.V"), null);
+  });
+});
+
 describe("isCoinTicker", () => {
   test("a bare coin symbol is a coin", () => {
     for (const t of ["BTC", "eth", "SOL", "ADA"]) {
@@ -161,3 +172,39 @@ describe("staleTickers", () => {
     assert.deepEqual(staleTickers(["AAPL"], { AAPL: 0 }), []);
   });
 });
+
+describe("renaming a holding to the listing that answered", () => {
+  const listings = { "XYZ.NEO": "XYZ.TO" };
+
+  test("is done when the price carries on from the last one", () => {
+    assert.deepEqual(
+      listingRenames(listings, [{ ticker: "XYZ.NEO", price: 20 }], { "XYZ.NEO": 21 }),
+      [{ from: "XYZ.NEO", to: "XYZ.TO" }],
+    );
+  });
+
+  test("is asked about when the price jumps, the new name is held, or there is nothing to compare", () => {
+    assert.equal(
+      listingRenames(listings, [{ ticker: "XYZ.NEO", price: 20 }], { "XYZ.NEO": 80 })[0].doubt,
+      "price-jump",
+    );
+    assert.equal(
+      listingRenames(
+        listings,
+        [{ ticker: "XYZ.NEO", price: 20 }, { ticker: "XYZ.TO", price: 20 }],
+        { "XYZ.NEO": 20 },
+      )[0].doubt,
+      "already-held",
+    );
+    assert.equal(
+      listingRenames(listings, [{ ticker: "XYZ.NEO", price: 0 }], { "XYZ.NEO": 20 })[0].doubt,
+      "no-price",
+    );
+  });
+
+  test("is nothing without a price, or for a ticker not held", () => {
+    assert.deepEqual(listingRenames(listings, [{ ticker: "XYZ.NEO", price: 20 }], {}), []);
+    assert.deepEqual(listingRenames(listings, [], { "XYZ.NEO": 20 }), []);
+  });
+});
+

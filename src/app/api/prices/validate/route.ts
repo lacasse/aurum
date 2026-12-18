@@ -3,6 +3,7 @@ import { eodhdUsage, recordEodhdFetched, reserveEodhdCalls } from "@/db/eodhd";
 import { validateLimit } from "@/lib/eodhd-quota";
 import {
   priceSource,
+  eodhdFallbackSymbol,
   toEodhdSymbol,
   toTwelveDataSymbol,
   toUsdCryptoSymbol,
@@ -103,6 +104,13 @@ export async function GET(req: Request) {
 
     if (usesEodhd) {
       result = await fetchEodhdPrice(user.id, toEodhdSymbol(ticker), keys.eodhd);
+      // EODHD files some Cboe Canada listings under Toronto. The retry reserves
+      // its own call, so it cannot take more than the validation ceiling allows.
+      const fallback = eodhdFallbackSymbol(toEodhdSymbol(ticker));
+      if (fallback && result.checked && result.price == null) {
+        const retried = await fetchEodhdPrice(user.id, fallback, keys.eodhd);
+        if (retried.price != null) result = retried;
+      }
       // Only a ticker that spelled out its exchange reaches EODHD now, so a
       // rejection here is a verdict on the symbol rather than on a guessed
       // ".TO" suffix, and there is nothing to second-guess with another feed.

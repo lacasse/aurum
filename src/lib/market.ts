@@ -64,6 +64,61 @@ export function toEodhdSymbol(ticker: string): string {
   return `${t}.TO`; // default to TSX
 }
 
+/**
+ * The symbol to try when EODHD does not know a `.NEO` listing.
+ *
+ * Cboe Canada, formerly NEO, lists depositary receipts, and EODHD files some
+ * of them under Toronto instead: XYZ.NEO is unknown to it while XYZ.TO
+ * answers. Null for any other suffix, which has nowhere else to look.
+ */
+export function eodhdFallbackSymbol(symbol: string): string | null {
+  const s = symbol.trim().toUpperCase();
+  return s.endsWith(".NEO") ? `${s.slice(0, -".NEO".length)}.TO` : null;
+}
+
+/** How far a fallback listing's price may sit from the last known one and still be the same security. */
+const SAME_SECURITY_BAND = 0.25;
+
+export interface ListingRename {
+  from: string;
+  to: string;
+  /** Why a person is asked rather than the rename simply done; absent when it is safe. */
+  doubt?: "already-held" | "price-jump" | "no-price";
+}
+
+/**
+ * Holdings to rename to the listing the feed actually answered under.
+ *
+ * A `.NEO` ticker that EODHD only knows as `.TO` costs two calls every day,
+ * so it is renamed once the `.TO` price is in. A rename that looks unsafe is
+ * returned with its doubt for a person to decide: the new name already held,
+ * which would merge two positions into one; a price more than a quarter away
+ * from the last one, which says the `.TO` symbol may be a different security
+ * that shares the letters; or no earlier price to compare with.
+ */
+export function listingRenames(
+  listings: Record<string, string>,
+  holdings: { ticker: string; price: number }[],
+  prices: Record<string, number>,
+): ListingRename[] {
+  const held = new Set(holdings.map((h) => h.ticker.trim().toUpperCase()));
+  const out: ListingRename[] = [];
+  for (const [from, to] of Object.entries(listings)) {
+    const now = prices[from];
+    if (!held.has(from) || !(now > 0)) continue;
+    const was = holdings.find((h) => h.ticker.trim().toUpperCase() === from)?.price ?? 0;
+    const doubt = held.has(to)
+      ? "already-held"
+      : !(was > 0)
+        ? "no-price"
+        : Math.abs(now / was - 1) > SAME_SECURITY_BAND
+          ? "price-jump"
+          : undefined;
+    out.push(doubt ? { from, to, doubt } : { from, to });
+  }
+  return out;
+}
+
 /* ── Price source routing ── */
 
 /**
