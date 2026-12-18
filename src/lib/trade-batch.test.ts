@@ -307,6 +307,31 @@ describe("planTrades: buying", () => {
   });
 });
 
+describe("a commission", () => {
+  test("is paid on top of a buy, in cash and in the cost base", () => {
+    const plan = planTrades([row({ quantity: "10", price: "10", commission: "5" })], meta, [], 1.37);
+    assert.ok(plan.ok);
+    assert.equal(plan.batch.changes[0].avgCost, 10.5);
+    assert.deepEqual(plan.batch.cash, [{ accountId: "acct-1", currency: "CAD", delta: -105 }]);
+  });
+
+  test("comes out of a US-dollar sale's proceeds, in US dollars", () => {
+    const plan = planTrades(
+      [row({ action: "sell", quantity: "10", price: "50", currency: "USD", cadAmount: "700", commission: "4" })],
+      [],
+      [holding({ currency: "USD" })],
+      1.37,
+    );
+    assert.ok(plan.ok);
+    assert.deepEqual(plan.batch.cash, [{ accountId: "acct-1", currency: "USD", delta: 496 }]);
+  });
+
+  test("a negative one is refused", () => {
+    const plan = planTrades([row({ commission: "-1" })], meta, [], 1.37);
+    assert.equal(plan.ok, false);
+  });
+});
+
 describe("planTrades: selling", () => {
   test("a US-dollar sale returns US-dollar cash", () => {
     const plan = planTrades(

@@ -24,9 +24,26 @@ import { daysApart, todayISO } from "./format";
 /**
  * A conversion is one leg of a currency exchange inside an account: the export
  * writes the Canadian and the US side as two rows, and each moves that
- * currency's cash.
+ * currency's cash. A cash row is any other movement of an investment account's
+ * US-dollar cash with nothing bought or sold: interest, margin interest,
+ * withholding tax.
  */
-export type TradeType = "buy" | "sell" | "dividend" | "deposit" | "withdrawal" | "conversion";
+export type TradeType =
+  | "buy"
+  | "sell"
+  | "dividend"
+  | "deposit"
+  | "withdrawal"
+  | "conversion"
+  | "cash";
+
+/** The choice that leaves an asked-about money movement out of the record. */
+export const SKIP_MOVE = "skip";
+
+/** An asked-about row nobody has answered yet: it cannot be saved. */
+export function unanswered(r: Pick<TradeRow, "ask" | "counterAccountId" | "include">): boolean {
+  return Boolean(r.ask && r.include && !r.counterAccountId);
+}
 
 export interface TradeRow {
   id: string;
@@ -77,8 +94,20 @@ export interface TradeRow {
   fromRegistration?: Registration;
   /** For a dividend, the tax withheld from it at source, in CAD. */
   taxWithheld?: number;
-  /** For a conversion, whether this leg's currency came in (true) or went out. */
+  /** For a conversion or cash row, whether the money came in (true) or went out. */
   incoming?: boolean;
+  /** For a buy or sale, the broker's commission, in the trade's currency. */
+  commission?: number;
+  /**
+   * A money movement whose other side the file does not show. It is not
+   * saved until a person says where it came from or went (`counterAccountId`).
+   */
+  ask?: boolean;
+  /**
+   * The account on the other side of a deposit or withdrawal, as chosen or
+   * matched; `SKIP_MOVE` leaves the row out. Absent means the everyday account.
+   */
+  counterAccountId?: string;
 }
 
 /**
@@ -517,6 +546,8 @@ export interface AccumulationResult {
     deposit: boolean;
     /** The investment account a deposit came from; absent for the everyday one. */
     fromAccountId?: string;
+    /** The other side as chosen or matched, which wins over both. */
+    counterAccountId?: string;
   }[];
   /** Rows dropped because their account type or activity type was unreadable. */
   skipped: number;
@@ -535,8 +566,9 @@ export function transferFor(
   t: AccumulationResult["transfers"][number],
   cashAccountId: string,
 ): Omit<Transaction, "id"> | null {
-  const from = t.deposit ? (t.fromAccountId ?? cashAccountId) : t.accountId;
-  const to = t.deposit ? t.accountId : cashAccountId;
+  const other = t.counterAccountId ?? (t.deposit ? t.fromAccountId : undefined) ?? cashAccountId;
+  const from = t.deposit ? other : t.accountId;
+  const to = t.deposit ? t.accountId : other;
   if (!from || !to || from === to) return null;
   const label = REGISTRATION_LABELS[t.registration];
   return {
@@ -666,6 +698,7 @@ export function accumulatePositions(
       skipped += 1;
       continue;
     }
+    if (row.counterAccountId === SKIP_MOVE) continue;
     const accountId = accountIdFor(row.registration);
     if (!accountId) {
       skipped += 1;
@@ -682,11 +715,12 @@ export function accumulatePositions(
         ...(row.fromRegistration
           ? { fromAccountId: accountIdFor(row.fromRegistration) || undefined }
           : {}),
+        ...(row.counterAccountId ? { counterAccountId: row.counterAccountId } : {}),
       });
       continue;
     }
 
-    if (row.type === "conversion") {
+    if (row.type === "conversion" || row.type === "cash") {
       moveCash(accountId, (row.incoming ? 1 : -1) * row.transactedAmount, row.date, row.currency);
       continue;
     }

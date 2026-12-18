@@ -23,7 +23,8 @@ import {
 } from "@/lib/contributions";
 import type { TradeBatch, TradeInput } from "@/lib/trade-batch";
 import { useFinance } from "@/lib/store";
-import { loadAppliedConversions, recordConversions } from "@/lib/conversions";
+import { isCashOnly, loadAppliedConversions, recordConversions } from "@/lib/conversions";
+import { MoveQuestions } from "./move-questions";
 import {
   fmtCAD,
   labelMonth,
@@ -39,6 +40,7 @@ import {
   countKeys,
   describeSigns,
   isUnnamedDebit,
+  matchMoves,
   reconcileImport,
   txnKey,
 } from "@/lib/csv";
@@ -48,7 +50,9 @@ import {
   accumulatePositions,
   markAlreadyImported,
   tradeKey,
+  SKIP_MOVE,
   transferFor,
+  unanswered,
 } from "@/lib/trades";
 import { RoutedFile, accountForHint, labelFor, routeFile } from "@/lib/import-router";
 import {
@@ -393,18 +397,30 @@ function ImportStep({
     const actions = partitionByMonth(routed.flatMap((r) => r.actions), month);
 
     const kinds = new Map([...loaded.files, ...routed].map((f) => [f.fileName, f.kind]));
-    onLoaded({
-      ...loaded,
-      files: [...loaded.files, ...routed],
+    // A deposit in one file and the bank's line for it in another are one move.
+    const matched = matchMoves(
+      [...loaded.trades, ...trades.kept],
       // Across every file loaded so far: the bank's side of a card payment
       // usually arrives in a different export from the card's.
-      cash: reconcileImport(
+      reconcileImport(
         [...loaded.cash, ...cash.kept],
         transactions,
         accounts,
         (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
       ),
-      trades: [...loaded.trades, ...trades.kept],
+      (r) =>
+        kinds.get(r.sourceFile) === "card"
+          ? ""
+          : (accountForHint(r.accountHint, accounts) ??
+            accounts.find((a) => a.kind === "checking")?.id ??
+            ""),
+      accounts,
+    );
+    onLoaded({
+      ...loaded,
+      files: [...loaded.files, ...routed],
+      cash: matched.cash,
+      trades: matched.trades,
       actions: [...loaded.actions, ...actions.kept],
       trimmedCash: {
         older: loaded.trimmedCash.older + cash.older.length,
@@ -470,14 +486,21 @@ function ImportStep({
       note={
         unplaced.length > 0
           ? `Choose the card for ${unplaced.length === 1 ? "this statement" : "each statement"} before going on.`
-          : cashTrim || undefined
+          : loaded.trades.some(unanswered)
+            ? "Say where each movement below went before going on."
+            : cashTrim || undefined
       }
       actions={
         <>
           <Button variant="ghost" onClick={onNext}>
             Skip import
           </Button>
-          <Button onClick={onNext} disabled={loaded.files.length === 0 || unplaced.length > 0}>
+          <Button
+            onClick={onNext}
+            disabled={
+              loaded.files.length === 0 || unplaced.length > 0 || loaded.trades.some(unanswered)
+            }
+          >
             Next <ArrowRight size={14} />
           </Button>
         </>
@@ -574,6 +597,16 @@ function ImportStep({
               </li>
             ))}
           </ul>
+          <MoveQuestions
+            rows={loaded.trades}
+            accounts={accounts}
+            onAnswer={(id, counterAccountId) =>
+              onLoaded({
+                ...loaded,
+                trades: loaded.trades.map((t) => (t.id === id ? { ...t, counterAccountId } : t)),
+              })
+            }
+          />
           <div className="flex flex-wrap items-center gap-3 text-xs text-ink-dim">
             <span>
               <strong className="text-ink">{income}</strong> income
@@ -677,7 +710,7 @@ function IncomeStep({
   const detected = boxes.reduce((sum, b) => sum + b.detected, 0);
   const found = boxes.filter((b) => b.rows > 0);
 
-  const earned = rows.filter((r) => r.type === "income");
+  const earned = rows.filter((r) => r.type === "income" && !r.fundsMove);
   const kept = earned.filter((r) => r.include);
 
   const patch = (id: string, change: Partial<ImportedRow>) =>
@@ -884,7 +917,7 @@ function ExpensesStep({
    */
   const isPayment = (r: ImportedRow) => r.type === "transfer" && r.payee === CARD_PAYMENT_PAYEE;
   const spend = rows.filter(
-    (r) => (r.type === "expense" && !r.paysCard) || isPayment(r),
+    (r) => (r.type === "expense" && !r.paysCard && !r.fundsMove) || isPayment(r),
   );
   /*
    * A row already in the record is part of this month all the same. It used
@@ -1413,7 +1446,10 @@ function ReviewStep({
       markAlreadyImported(
         trades.filter(
           (t) =>
-            (t.type === "deposit" || t.type === "withdrawal") && t.include && !t.duplicate,
+            (t.type === "deposit" || t.type === "withdrawal") &&
+            t.include &&
+            !t.duplicate &&
+            t.counterAccountId !== SKIP_MOVE,
         ),
         (r) => accountForHint(r, accounts) ?? "",
         holdings,
@@ -1423,9 +1459,9 @@ function ReviewStep({
     [trades, accounts, holdings, transactions],
   );
   const moneyMoves = moneyRows.filter((r) => r.include);
-  /* Currency exchanged inside an account: each leg moves that currency's cash. */
+  /* US-dollar cash moved with nothing bought or sold: conversion legs, interest, tax. */
   const conversions = trades.filter(
-    (t) => t.type === "conversion" && t.include && !t.duplicate,
+    (t) => isCashOnly(t) && t.include && !t.duplicate && t.counterAccountId !== SKIP_MOVE,
   );
   const heldBack = moneyRows.filter((r) => !r.include && !r.duplicate);
 
@@ -1572,8 +1608,8 @@ function ReviewStep({
   }
   if (conversions.length > 0) {
     planned.push({
-      label: "Currency conversions",
-      detail: `${conversions.length} side${conversions.length === 1 ? "" : "s"} of an exchange between Canadian and US dollars`,
+      label: "US-dollar cash",
+      detail: `${conversions.length} row${conversions.length === 1 ? "" : "s"} moving US-dollar cash: currency conversions, and interest or tax paid in US dollars`,
       count: conversions.length,
     });
   }

@@ -23,6 +23,7 @@ import {
 } from "@/components/ui";
 import { useFinance } from "@/lib/store";
 import { loadAppliedConversions, recordConversions } from "@/lib/conversions";
+import { MoveQuestions } from "./move-questions";
 import {
   ImportedRow,
   cashRowSides,
@@ -31,6 +32,7 @@ import {
   countKeys,
   describeSigns,
   isUnnamedDebit,
+  matchMoves,
   reconcileImport,
   suggestCategory,
   txnKey,
@@ -43,6 +45,7 @@ import {
   positionToHolding,
   tradeKey,
   transferFor,
+  unanswered,
 } from "@/lib/trades";
 import { RoutedFile, accountForHint, labelFor, routeFile } from "@/lib/import-router";
 import {
@@ -270,15 +273,20 @@ export function ImportFlow() {
      * from the card's.
      */
     const kinds = new Map([...files, ...routed].map((f) => [f.fileName, f.kind]));
-    setCashRows((prev) =>
+    // A deposit in one file and the bank's line for it in another are one move.
+    const matched = matchMoves(
+      [...tradeRows, ...routed.flatMap((r) => r.trades)],
       reconcileImport(
-        [...prev, ...routed.flatMap((r) => r.cash)],
+        [...cashRows, ...routed.flatMap((r) => r.cash)],
         transactions,
         accounts,
         (r) => r.accountHint === CHEQUING_HINT || kinds.get(r.sourceFile) === "bank",
       ),
+      accountForRow,
+      accounts,
     );
-    setTradeRows((prev) => [...prev, ...routed.flatMap((r) => r.trades)]);
+    setCashRows(matched.cash);
+    setTradeRows(matched.trades);
     setActions((prev) => [...prev, ...routed.flatMap((r) => r.actions)]);
     setBusy(false);
   };
@@ -811,6 +819,8 @@ export function ImportFlow() {
                           )}
                           {r.paysCard ? (
                             <Badge className="ml-2 text-[0.5625rem]">paid a card</Badge>
+                          ) : r.fundsMove ? (
+                            <Badge className="ml-2 text-[0.5625rem]">moved to investments</Badge>
                           ) : r.dup ? (
                             <Badge className="ml-2 text-[0.5625rem]">already have it</Badge>
                           ) : r.alsoIn ? (
@@ -988,6 +998,12 @@ export function ImportFlow() {
             </Card>
           )}
 
+          <MoveQuestions
+            rows={tradeRows}
+            accounts={accounts}
+            onAnswer={(id, counterAccountId) => updateTrade(id, { counterAccountId })}
+          />
+
           {checkedTrades.length > 0 && (
             <Card>
               <CardHeader
@@ -1029,7 +1045,9 @@ export function ImportFlow() {
                           <span className="text-ink-faint">
                             {r.type === "conversion"
                               ? `conversion ${r.incoming ? "in" : "out"}`
-                              : (r.type ?? r.typeRaw)}
+                              : r.type === "cash"
+                                ? r.typeRaw
+                                : (r.type ?? r.typeRaw)}
                             {r.fromRegistration &&
                               ` from ${REGISTRATION_LABELS[r.fromRegistration]}`}
                           </span>
@@ -1071,6 +1089,7 @@ export function ImportFlow() {
               onClick={save}
               disabled={
                 covered.length > 0 ||
+                tradeRows.some(unanswered) ||
                 includedCash.length + includedTrades.length === 0
               }
             >

@@ -20,9 +20,14 @@ export async function loadAppliedConversions(): Promise<string[]> {
   }
 }
 
+/** A row that moves cash and leaves no other record: a conversion leg, US-dollar interest or tax. */
+export function isCashOnly(r: TradeRow): boolean {
+  return r.type === "conversion" || r.type === "cash";
+}
+
 /** Record the conversions just applied. The whole list goes, since the demo keeps it in one value. */
 export async function recordConversions(rows: TradeRow[], known: string[]): Promise<string[]> {
-  const keys = rows.filter((r) => r.type === "conversion").map(tradeKey);
+  const keys = rows.filter(isCashOnly).map(tradeKey);
   if (keys.length === 0) return known;
   const all = [...new Set([...known, ...keys])];
   await saveSettings("/api/conversions", { keys: all });

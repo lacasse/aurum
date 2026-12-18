@@ -1255,6 +1255,25 @@ async function applyTxnEffect(
   txn: Transaction,
   sign: 1 | -1,
 ): Promise<void> {
+  /*
+   * Both rows locked first, in id order. A balance is read, added to and
+   * written back, so two transactions posted together to one account each
+   * read the old figure and the second write erased the first: a checklist
+   * saving two deposits into one account kept only the later. Locking in a
+   * fixed order means two transfers between the same pair of accounts, in
+   * opposite directions, wait for each other rather than deadlocking.
+   */
+  const ids = [txn.sourceAccountId, txn.destinationAccountId]
+    .filter((id): id is string => Boolean(id))
+    .sort();
+  if (ids.length > 0) {
+    await tx
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(inArray(accounts.id, ids), eq(accounts.userId, userId)))
+      .orderBy(asc(accounts.id))
+      .for("update");
+  }
   if (txn.sourceAccountId) {
     await applyToAccount(tx, userId, txn.sourceAccountId, "source", txn.amount, sign, txn.date);
   }

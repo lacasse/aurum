@@ -350,6 +350,7 @@ export interface ImportedTradeDraft {
   currency: string;
   cadAmount: string;
   taxWithheld?: string;
+  commission?: string;
 }
 
 /**
@@ -375,7 +376,15 @@ export function tradeDraftFrom(t: TradeRow, accounts: Account[]): ImportedTradeD
     price: String(dividend ? t.transactedAmount : t.pricePerUnit),
     accountId: accountForHint(t.registration ?? undefined, accounts) ?? "",
     currency: t.currency,
-    cadAmount: converted ? String(t.amountCad) : "",
+    // The trade before commission, which the form adds back on its own line.
+    cadAmount: converted
+      ? String(
+          t.commission && t.transactedAmount > 0
+            ? Math.round((t.amountCad * (t.quantity * t.pricePerUnit)) / t.transactedAmount * 100) / 100
+            : t.amountCad,
+        )
+      : "",
     ...(t.taxWithheld ? { taxWithheld: String(t.taxWithheld) } : {}),
+    ...(t.commission ? { commission: String(t.commission) } : {}),
   };
 }

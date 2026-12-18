@@ -9,6 +9,7 @@ import {
   sidesFor,
 } from "./types";
 import { daysApart } from "./format";
+import type { TradeRow } from "./trades";
 import { DEBT_CATEGORY, DONATIONS_CATEGORY } from "./expenses";
 
 export type CsvFormat = "amex" | "simple" | "debit-credit";
@@ -58,6 +59,12 @@ export interface ImportedRow {
    * that rather than as a duplicate, which it is not.
    */
   paysCard?: boolean;
+  /**
+   * The other side of a deposit into, or withdrawal from, an investment
+   * account in this import — the bank's own export of the same movement. Left
+   * out so the money is counted once, as the transfer.
+   */
+  fundsMove?: boolean;
   /**
    * Another file in this import that carries the same movement under a
    * different name. Left unticked so it is counted once.
@@ -1064,6 +1071,52 @@ export function reconcileEveryday(
  * left matched by date, amount and direction. Both import doors call this,
  * so a file reconciles the same way whichever one it came through.
  */
+/**
+ * Pair each asked-about deposit or withdrawal with the bank's line for it.
+ *
+ * The broker's export shows money arriving; the bank's export, a different
+ * file, shows the same money leaving. Same amount, opposite direction, within
+ * a few days, on a chequing, savings or cash account: the deposit
+ * came from there, and the bank's line is the transfer's other side rather
+ * than spending of its own. One bank line pays for one deposit. What finds no
+ * partner stays asked about.
+ */
+export function matchMoves(
+  trades: TradeRow[],
+  cash: ImportedRow[],
+  accountFor: (r: ImportedRow) => string,
+  accounts: Pick<Account, "id" | "kind">[],
+): { trades: TradeRow[]; cash: ImportedRow[] } {
+  // Never a card: a purchase of the same amount is not where a deposit came from.
+  const banking = new Set(
+    accounts
+      .filter((a) => a.kind === "checking" || a.kind === "savings" || a.kind === "cash")
+      .map((a) => a.id),
+  );
+  const used = new Set<string>();
+  const out = trades.map((t) => {
+    if (!t.ask || t.counterAccountId || (t.type !== "deposit" && t.type !== "withdrawal")) return t;
+    const leaves = t.type === "deposit" ? "expense" : "income";
+    const partner = cash.find(
+      (r) =>
+        !used.has(r.id) &&
+        r.include &&
+        !r.dup &&
+        r.type === leaves &&
+        Math.abs(r.amount - t.amountCad) < 0.005 &&
+        Math.abs(daysApart(r.date, t.date)) <= 3 &&
+        banking.has(accountFor(r)),
+    );
+    if (!partner) return t;
+    used.add(partner.id);
+    return { ...t, ask: false, counterAccountId: accountFor(partner) };
+  });
+  return {
+    trades: out,
+    cash: cash.map((r) => (used.has(r.id) ? { ...r, fundsMove: true, include: false } : r)),
+  };
+}
+
 export function reconcileImport(
   rows: ImportedRow[],
   existing: Pick<

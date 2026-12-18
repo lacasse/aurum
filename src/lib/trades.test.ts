@@ -14,6 +14,8 @@ import {
   parseNum,
   parseTradeCsv,
   positionToHolding,
+  SKIP_MOVE,
+  unanswered,
 } from "./trades";
 import type { TradeRow, TradeType } from "./trades";
 import type { Holding, Registration } from "./types";
@@ -653,5 +655,39 @@ describe("transferFor", () => {
 
   test("nothing when there is no everyday account to pair it with", () => {
     assert.equal(transferFor(t, ""), null);
+  });
+
+  test("the other side a person chose wins over every guess", () => {
+    const deposit = transferFor({ ...t, fromAccountId: "acc-tfsa", counterAccountId: "acc-savings" }, "acc-cash");
+    assert.equal(deposit?.sourceAccountId, "acc-savings");
+    const out = transferFor({ ...t, deposit: false, counterAccountId: "acc-savings" }, "acc-cash");
+    assert.deepEqual([out?.sourceAccountId, out?.destinationAccountId], ["acc-rrsp", "acc-savings"]);
+  });
+});
+
+describe("a money movement left out", () => {
+  test("moves no cash and records no transfer", () => {
+    const base = {
+      id: "m", date: "2026-08-14", typeRaw: "", ticker: "", quantity: 0, pricePerUnit: 0,
+      transactedAmount: 500, amountCad: 500, registration: "RRSP" as Registration,
+      registrationRaw: "RRSP", currency: "CAD" as const, include: true, duplicate: false,
+      sourceFile: "f.csv", ask: true, counterAccountId: SKIP_MOVE,
+    };
+    const { transfers, cashDeltas, usdCashDeltas } = accumulatePositions(
+      [
+        { ...base, type: "deposit" as TradeType },
+        { ...base, id: "n", type: "cash" as TradeType, currency: "USD" as never, incoming: false },
+      ],
+      resolve,
+      [],
+    );
+    assert.equal(transfers.length, 0);
+    assert.equal(cashDeltas.size + usdCashDeltas.size, 0);
+  });
+
+  test("an asked-about row with no answer cannot be saved", () => {
+    assert.equal(unanswered({ ask: true, include: true }), true);
+    assert.equal(unanswered({ ask: true, include: true, counterAccountId: "acc-cash" }), false);
+    assert.equal(unanswered({ ask: true, include: false }), false);
   });
 });
