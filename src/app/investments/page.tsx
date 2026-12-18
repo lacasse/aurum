@@ -34,6 +34,7 @@ import {
 } from "@/components/charts";
 import { HoldingForm, TradeEntry } from "@/components/forms";
 import { useFinance } from "@/lib/store";
+import { listingRenames, type ListingRename } from "@/lib/market";
 import { PageSkeleton, useReady, useRemembered } from "@/lib/hooks";
 import { yearToDate } from "@/lib/spans";
 import type { SortKey } from "@/lib/analytics";
@@ -322,6 +323,15 @@ export default function InvestmentsPage() {
   const holdings = useFinance((s) => s.holdings);
   const accounts = useFinance((s) => s.accounts);
   const setHoldingPrice = useFinance((s) => s.setHoldingPrice);
+  const updateSecurity = useFinance((s) => s.updateSecurity);
+  /* Renamed through the same path as editing the security by hand, everywhere it is held. */
+  const renameListing = useCallback(
+    (from: string, to: string) => {
+      const h = useFinance.getState().holdings.find((x) => x.ticker.toUpperCase() === from);
+      if (h) updateSecurity(h.ticker, { ticker: to, name: h.name, assetClass: h.assetClass, currency: h.currency });
+    },
+    [updateSecurity],
+  );
 
 
   /** Short label for the account a position sits in, e.g. "TFSA". */
@@ -347,6 +357,8 @@ export default function InvestmentsPage() {
    */
   const [priceRefreshing, setPriceRefreshing] = useState(false);
   const [staleTickers, setStaleTickers] = useState<Set<string>>(new Set());
+  /** Listing renames that looked unsafe, waiting for a person to decide. */
+  const [doubtfulRenames, setDoubtfulRenames] = useState<ListingRename[]>([]);
   /*
    * Whether this installation can fetch a price at all. Without a key nothing
    * refreshes and every price is simply the last one entered, which is worth
@@ -470,9 +482,10 @@ export default function InvestmentsPage() {
           { cache: "no-store" },
         );
         if (!res.ok) return;
-        const { prices, stale, quota: q } = (await res.json()) as {
+        const { prices, stale, quota: q, listings } = (await res.json()) as {
           prices: Record<string, number>;
           stale?: string[];
+          listings?: Record<string, string>;
           quota?: { used: number; limit: number; remaining: number; resetsAt: string };
           ts: number;
         };
@@ -493,6 +506,16 @@ export default function InvestmentsPage() {
             setHoldingPrice(h.id, px);
           }
         }
+        /*
+         * A ticker the feed knows only under another listing is renamed to it,
+         * through the same path as editing the security by hand, so the next
+         * refresh asks once instead of twice.
+         */
+        const renames = listingRenames(listings ?? {}, useFinance.getState().holdings, prices);
+        for (const r of renames.filter((x) => !x.doubt)) renameListing(r.from, r.to);
+        // A rename that looks unsafe is asked about, once per pair a person has not already declined.
+        const kept = readKeptListings();
+        setDoubtfulRenames(renames.filter((x) => x.doubt && !kept.has(`${x.from}>${x.to}`)));
         setLastPriceUpdate(new Date());
       } catch {
         // silently keep existing prices
@@ -500,7 +523,7 @@ export default function InvestmentsPage() {
         if (mountedRef.current) setPriceRefreshing(false);
       }
     },
-    [setHoldingPrice],
+    [setHoldingPrice, renameListing],
   );
 
   /*
@@ -902,6 +925,51 @@ export default function InvestmentsPage() {
       }
     >
       <div className="space-y-4">
+        {doubtfulRenames.length > 0 && (
+          <Card className="border-amber-500/40 bg-amber-500/5 p-4">
+            <p className="text-xs font-medium">Rename to the listing that answered?</p>
+            <p className="mt-1 text-[0.6875rem] text-ink-faint">
+              The price feed knows these only under another listing. Renaming saves a call a day,
+              but something about each one looks unsafe.
+            </p>
+            <ul className="mt-2 space-y-2">
+              {doubtfulRenames.map((r) => (
+                <li key={r.from} className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="min-w-0 flex-1">
+                    <strong>{r.from}</strong> answered as <strong>{r.to}</strong>
+                    {" — "}
+                    {r.doubt === "already-held"
+                      ? `you already hold ${r.to}, so renaming would put two positions under one name. Sort it out by hand.`
+                      : r.doubt === "price-jump"
+                        ? `its price is more than a quarter away from the last one, so ${r.to} may be a different security.`
+                        : `there is no earlier price to check ${r.to} against.`}
+                  </span>
+                  {r.doubt !== "already-held" && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        renameListing(r.from, r.to);
+                        setDoubtfulRenames((prev) => prev.filter((x) => x.from !== r.from));
+                      }}
+                    >
+                      Rename to {r.to}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      keepListing(r);
+                      setDoubtfulRenames((prev) => prev.filter((x) => x.from !== r.from));
+                    }}
+                  >
+                    Keep {r.from}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
         {(staleTickers.size > 0 || keysMissing) && (
           <Card className="border-amber-500/40 bg-amber-500/5 p-4">
             <p className="text-sm font-medium text-amber-400">
@@ -1646,3 +1714,26 @@ export default function InvestmentsPage() {
     </Shell>
   );
 }
+
+/** Listing renames a person declined, so the same question is not asked at every refresh. */
+const KEPT_LISTINGS_KEY = "aurum.listings.kept";
+
+function readKeptListings(): Set<string> {
+  try {
+    const raw = localStorage.getItem(KEPT_LISTINGS_KEY);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.filter((k): k is string => typeof k === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function keepListing(r: ListingRename): void {
+  try {
+    const kept = readKeptListings().add(`${r.from}>${r.to}`);
+    localStorage.setItem(KEPT_LISTINGS_KEY, JSON.stringify([...kept]));
+  } catch {
+    // Storage unavailable: the question comes back at the next refresh.
+  }
+}
+

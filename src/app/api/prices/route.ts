@@ -115,9 +115,11 @@ async function fetchEodhd(
   userId: string,
   now: Date,
   force: boolean,
-): Promise<Map<string, number>> {
-  if (items.length === 0 || !token) return new Map();
+): Promise<{ prices: Map<string, number>; listings: Map<string, string> }> {
   const out = new Map<string, number>();
+  /** Tickers EODHD answered for only under their fallback symbol, and that symbol. */
+  const listings = new Map<string, string>();
+  if (items.length === 0 || !token) return { prices: out, listings };
 
   /*
    * Every ticker reached for is recorded, whether or not a price came back.
@@ -144,21 +146,21 @@ async function fetchEodhd(
   /*
    * A retry is a call of its own, so it is reserved like any other: the
    * allowance the caller reserved covered one call per ticker, not two.
-   * shortcut: a ticker found only under its fallback spends two calls every
-   * day; rename it to the symbol that answered, or remember the mapping if
-   * these become common.
+   * The page renames such a holding to the symbol that answered (see
+   * `listingRenames`), so the second call is spent once, not every day.
    */
   const extra = retry.length > 0 ? await reserveEodhdCalls(userId, retry.length, now, undefined, force) : 0;
   for (const item of retry.slice(0, extra)) {
     const px = await fetchEodhdClose(item.symbol, token);
     if (typeof px === "number") {
       out.set(item.ticker, px);
-      console.warn(`[prices] EODHD knows ${item.ticker} only as ${item.symbol}; renaming the holding saves a call a day`);
+      listings.set(item.ticker, item.symbol);
+      console.warn(`[prices] EODHD knows ${item.ticker} only as ${item.symbol}`);
     }
   }
 
   await recordEodhdFetched(attempted);
-  return out;
+  return { prices: out, listings };
 }
 
 /* ── End-of-day gating for EODHD ── */
@@ -289,7 +291,7 @@ export async function GET(req: Request) {
         : 0;
     const eodhdToFetch = eodhdDue.slice(0, budget);
 
-    const [twelvePrices, eodhdPrices] = await Promise.all([
+    const [twelvePrices, { prices: eodhdPrices, listings }] = await Promise.all([
       fetchTwelveData(user.id, twelveDataItems, keys.twelvedata, force),
       fetchEodhd(eodhdToFetch, keys.eodhd, user.id, nowDate, force),
     ]);
@@ -337,6 +339,8 @@ export async function GET(req: Request) {
       ts: now,
       afterClose,
       forced: force,
+      /** Tickers that answered only under another listing, and that listing. */
+      listings: Object.fromEntries(listings),
       /** What the call actually asked the providers for, so the UI can say. */
       spent: { twelveData: twelveDataItems.length, eodhd: eodhdToFetch.length },
     };

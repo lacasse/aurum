@@ -13,8 +13,12 @@ EODHD. A bare ticker — `AAPL`, `REIT`, `BTC` — is quoted by Twelve Data.
 EODHD files some Cboe Canada listings, depositary receipts especially, under Toronto. When
 it does not know a `.NEO` ticker, the app asks again with `.TO`. The second request is a
 call of its own and is reserved against the day's limit like any other, so it is skipped
-when the limit is reached. A ticker that only answers as `.TO` costs two calls a day until
-it is renamed to `.TO`, and the app log says so.
+when the limit is reached. A holding that only answers as `.TO` is then renamed to it, on
+Investments and everywhere it is held, so the next refresh asks once. The rename waits for
+you instead when something looks unsafe: you already hold the `.TO` ticker, which would put
+two positions under one name; the price is more than a quarter away from the last one,
+which suggests a different security sharing the letters; or there is no earlier price to
+compare. Investments asks, and declining is remembered in that browser.
 
 That rule used to key on the holding's currency instead, which read sensibly until you
 notice the currency is a form field that defaults to CAD. Someone typing a US stock into
